@@ -1,3 +1,20 @@
+# convention v1 begin
+.env
+.env.*
+*.env
+*.key
+*.pem
+secrets/
+/.envs/*
+!/.envs/*.sample
+!/.envs/ci.env
+/data/
+/backups/
+/logs/
+/.releases/
+/.local/
+# convention v1 end
+
 #################
 ## Visual Studio
 #################
@@ -184,3 +201,8 @@ pip-log.txt
 ## TFS / OT
 #############
 config.lua
+
+# forgottenserver: tracked on purpose - data/ is the datapack, key.pem the public
+# OpenTibia key
+!/data/
+!/key.pem

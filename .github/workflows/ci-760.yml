@@ -2,30 +2,28 @@ name: CI (7.60)
 
 on:
   push:
-    branches: ['7.60']
-  pull_request:
-    branches: ['7.60']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 # ---------------------------------------------------------------------------
 # The 7.60 branch is the engine that separativus/tibiafun-tfs-migration ships,
 # so CI compiles it the way that repository's Dockerfiles/server does — debian
 # bookworm, LuaJIT, HTTP off (the HTTP login service is 13.x-only) — rather
-# than through the upstream vcpkg preset. The inherited upstream workflows are
-# filtered to master/v* so they no longer fire on this branch.
+# than through the upstream vcpkg preset. The inherited upstream workflows
+# were removed from this branch.
 #
 # Jobs run on the self-hosted pool on the migration host (label `tfs`, 2
 # runners, provisioned by scripts/install-github-runners.sh in that repo).
-# This repository is public: every job refuses to run for a pull request from
-# a fork, because a self-hosted runner must never execute code that is not
-# already in this repository.
+# This repository is public: CI runs on push and manual dispatch only, never
+# for pull requests, because a self-hosted runner must never execute code that
+# is not already in this repository. Images are pinned Harbor mirror copies,
+# written literally; the mirror job bumps them.
 # ---------------------------------------------------------------------------
 
 env:
@@ -34,7 +32,6 @@ env:
 jobs:
   build:
     name: Build (bookworm / LuaJIT)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, tfs]
     timeout-minutes: 60
     steps:
@@ -44,15 +41,7 @@ jobs:
         # Same package set as Dockerfiles/server in the migration repo. Docker
         # caches the layer, so this is only a real apt run when it changes.
         run: |
-          docker build -q -t "$BUILDER_IMAGE" - <<'DOCKERFILE'
-          FROM debian:bookworm-slim
-          RUN apt-get update && apt-get install -y --no-install-recommends \
-                cmake build-essential git ca-certificates \
-                libluajit-5.1-dev libmariadb-dev libmariadb-dev-compat \
-                libboost-system-dev libboost-iostreams-dev libboost-locale-dev \
-                libpugixml-dev libssl-dev libfmt-dev libboost-test-dev \
-           && rm -rf /var/lib/apt/lists/*
-          DOCKERFILE
+          docker build -q -t "$BUILDER_IMAGE" - < Dockerfiles/builder/Dockerfile
 
       - name: Compile
         # CMakeLists defaults ENABLE_UNITY_BUILD to ON: 77 sources collapse to
@@ -79,7 +68,6 @@ jobs:
 
   lua:
     name: Lua syntax
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, tfs]
     timeout-minutes: 10
     steps:
@@ -90,7 +78,7 @@ jobs:
         # -i is load-bearing — without it docker never attaches stdin and the
         # container would run an empty script and pass silently.
         run: |
-          docker run --rm -i -v "$PWD:/w" -w /w alpine:3.19 sh -s <<'EOF'
+          docker run --rm -i -v "$PWD:/w" -w /w hydra.registry.com/mirror/docker.io/library/alpine:3.19.9@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 sh -s <<'EOF'
           apk add --no-cache luajit >/dev/null 2>&1 || { echo "no luajit" >&2; exit 3; }
           # Read the list line by line: data/npc/scripts has file names with
           # spaces in them ("The Oracle.lua"), which word splitting would tear
@@ -112,7 +100,6 @@ jobs:
 
   xml:
     name: XML well-formedness
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, tfs]
     timeout-minutes: 10
     steps:

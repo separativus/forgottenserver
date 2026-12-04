@@ -3,6 +3,15 @@ forgottenserver [![Build Status](https://github.com/otland/forgottenserver/actio
 
 The Forgotten Server is a free and open-source MMORPG server emulator written in C++. It is a fork of the [OpenTibia Server](https://github.com/opentibia/server) project. To connect to the server, you can use [OTClient](https://github.com/mehah/otclient).
 
+### This fork
+
+* `7.60` (default branch) is the 7.60/7.72 engine of the TibiaFun server.
+* The game image is built and deployed from separativus/tibiafun-tfs-migration, which pins the `7.60` commit it ships. This repository publishes no image. `.github/workflows/ci-760.yml` builds and tests this branch on self-hosted runners, on push and manual dispatch only, never for pull requests.
+* CI pulls its base images as pinned mirror copies, written in the workflow and in `Dockerfiles/builder/Dockerfile` (the CI build image); pull requests of the mirror job raise them.
+* Database access: names and defaults in `.envs/mysql.env.sample`. To run the engine from this checkout: `chmod 700 .envs`, then `for f in .envs/*.sample; do [ -e "${f%.sample}" ] || install -m 600 "$f" "${f%.sample}"; done`
+* `key.pem` is the well-known OpenTibia RSA key that OT clients carry. It is public on purpose and stays in the repository root. The TibiaFun login keeps this default key; the operator accepts that risk knowingly.
+* Repository layout: convention v1, [container-registry/convention/README.md](https://github.com/separativus/container-registry/blob/main/convention/README.md) (private). Open points are tracked privately with the prefix `[ENGINE]` in separativus/tibiafun-tfs-migration.
+
 ### Getting Started
 
 * [Compiling](https://github.com/otland/forgottenserver/wiki/Compiling), alternatively download [releases](https://github.com/otland/forgottenserver/releases)
