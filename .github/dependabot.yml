@@ -7,21 +7,14 @@
 # migration host. vcpkg has no dependabot ecosystem, and no build of this
 # branch goes through vcpkg (ci-760.yml and the migration repo compile against
 # debian packages), so nothing moves vcpkg.json's baseline.
+#
+# Container images are not Dependabot's: CI uses pinned Harbor mirror
+# references written in the workflow and the builder Dockerfile, which the
+# mirror job bumps (convention v1).
 version: 2
 
 updates:
   - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Berlin
-
-  - package-ecosystem: docker
-    # The Dockerfile at the repository root. The builder image in ci-760.yml
-    # is an inline heredoc, not a file, so dependabot cannot see it — keep its
-    # bookworm base in step with Dockerfiles/server in the migration repo.
     directory: /
     schedule:
       interval: weekly
