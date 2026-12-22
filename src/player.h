@@ -82,8 +82,12 @@ struct Skill
 
 using MuteCountMap = std::map<uint32_t, uint32_t>;
 
-static constexpr int32_t PLAYER_MAX_SPEED = 1500;
 static constexpr int32_t PLAYER_MIN_SPEED = 10;
+
+// TibiaFun: after a login a player takes no damage and cannot attack. tf.com.pl
+// game.cpp:1233 sets 15 ticks, game.cpp:5138-5140 takes one off per player think,
+// which is 1000 ms (player.cpp:2126-2130), the first a second after the login.
+static constexpr int64_t LOGIN_PROTECTION_TIME = 15000;
 
 static constexpr int32_t NOTIFY_DEPOT_BOX_RANGE = 1;
 
@@ -387,6 +391,8 @@ public:
 	void setSecureMode(bool mode) { secureMode = mode; }
 
 	// combat functions
+	void startLoginProtection();
+	bool isLoginProtected(int64_t now = OTSYS_TIME()) const { return now < loginProtectionEnd; }
 	bool setAttackedCreature(Creature* creature) override;
 	bool isImmune(CombatType_t type) const override;
 	bool isImmune(ConditionType_t type) const override;
@@ -1105,6 +1111,7 @@ private:
 	int64_t lastFailedFollow = 0;
 	int64_t skullTicks = 0;
 	int64_t lastWalkthroughAttempt = 0;
+	int64_t loginProtectionEnd = 0;
 	int64_t lastPing;
 	int64_t lastPong;
 	int64_t nextAction = 0;
@@ -1191,14 +1198,14 @@ private:
 	void updateItemsLight(bool internal = false);
 	int32_t getStepSpeed() const override
 	{
-		return std::max<int32_t>(PLAYER_MIN_SPEED, std::min<int32_t>(PLAYER_MAX_SPEED, getSpeed()));
+		return std::max<int32_t>(PLAYER_MIN_SPEED, std::min<int32_t>(tfs::walk::getRules().maxSpeed, getSpeed()));
 	}
 	void updateBaseSpeed()
 	{
 		if (!hasFlag(PlayerFlag_SetMaxSpeed)) {
-			baseSpeed = vocation->getBaseSpeed() + (2 * (level - 1));
+			baseSpeed = tfs::walk::getBaseSpeed(tfs::walk::getRules(), vocation->getBaseSpeed(), level);
 		} else {
-			baseSpeed = PLAYER_MAX_SPEED;
+			baseSpeed = tfs::walk::getRules().maxSpeed;
 		}
 	}
 

@@ -4,11 +4,14 @@ set(tests_SRC
     ${CMAKE_CURRENT_LIST_DIR}/test_guild.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_houseaccess.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_items.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_loginprotection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_matrixarea.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_player.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_rsa.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_sha1.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_speedconditions.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_towndepot.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_walkrules.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_xtea.cpp
     )
 

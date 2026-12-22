@@ -22,6 +22,60 @@ extern Game g_game;
 extern CreatureEvents* g_creatureEvents;
 extern Events* g_events;
 
+namespace tfs::walk {
+
+namespace {
+
+// The 7.6 server (tf.com.pl): diagonal cost from protocol76.cpp:943-944 (the
+// step duration is waited for twice), base speed cap from Creature::getNormalSpeed
+// (creature.h:278-300, min(900, 220 + 2 * (level - 1))), overall cap from
+// Player::getSpeed (player.h:368-371). A step never held back item use, and a
+// change of speed took effect at once (Game::changeSpeed, game.cpp:5203).
+constexpr Rules classicRules{true, 2, 900, 1000, false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true};
+
+} // namespace
+
+const Rules& getRules(bool classic) { return classic ? classicRules : modernRules; }
+
+const Rules& getRules() { return getRules(getBoolean(ConfigManager::CLASSIC_WALKING)); }
+
+int32_t getBaseSpeed(const Rules& rules, uint32_t vocationSpeed, uint32_t level)
+{
+	return std::min<int32_t>(rules.maxBaseSpeed, vocationSpeed + (2 * (level - 1)));
+}
+
+int64_t getStepDuration(const Rules& rules, uint32_t groundSpeed, int32_t speed)
+{
+	if (rules.classicFormula) {
+		// tf.com.pl creature.cpp:309-321: whole milliseconds, cut and never
+		// rounded to a beat; 500 ms on a ground without a speed.
+		if (groundSpeed == 0) {
+			return 500;
+		}
+		return (1000 * groundSpeed) / (speed > 0 ? speed : 220);
+	}
+
+	uint32_t calculatedStepSpeed;
+	if (speed > -Creature::speedB) {
+		calculatedStepSpeed = floor((Creature::speedA * log((speed / 2) + Creature::speedB) + Creature::speedC) + 0.5);
+		if (calculatedStepSpeed == 0) {
+			calculatedStepSpeed = 1;
+		}
+	} else {
+		calculatedStepSpeed = 1;
+	}
+
+	if (groundSpeed == 0) {
+		groundSpeed = 150;
+	}
+
+	double duration = std::floor(1000 * groundSpeed / calculatedStepSpeed);
+	return std::ceil(duration / 50) * 50;
+}
+
+} // namespace tfs::walk
+
 Creature::Creature() { onIdleStatus(); }
 
 Creature::~Creature()
@@ -218,7 +272,7 @@ void Creature::onWalk()
 	}
 
 	if (eventWalk != 0) {
-		eventWalk = 0;
+		stopEventWalk(); // the step may have changed the speed and queued a new event
 		addEventWalk();
 	}
 }
@@ -497,7 +551,7 @@ void Creature::onCreatureMove(Creature* creature, const Tile* newTile, const Pos
 				lastStepCost = 2;
 			} else if (newPos.getDistanceX(oldPos) >= 1 && newPos.getDistanceY(oldPos) >= 1) {
 				// diagonal extra cost
-				lastStepCost = 3;
+				lastStepCost = tfs::walk::getRules().diagonalCost;
 			}
 		} else {
 			stopEventWalk();
@@ -1085,13 +1139,9 @@ void Creature::addDamagePoints(Creature* attacker, int32_t damagePoints)
 	lastHitCreatureId = attackerId;
 }
 
-void Creature::onAddCondition(ConditionType_t type)
+void Creature::onAddCondition(ConditionType_t)
 {
-	if (type == CONDITION_PARALYZE && hasCondition(CONDITION_HASTE)) {
-		removeCondition(CONDITION_HASTE);
-	} else if (type == CONDITION_HASTE && hasCondition(CONDITION_PARALYZE)) {
-		removeCondition(CONDITION_PARALYZE);
-	}
+	//
 }
 
 void Creature::onAddCombatCondition(ConditionType_t)
@@ -1224,11 +1274,14 @@ bool Creature::addCondition(Condition* condition, bool force /* = false*/)
 		return false;
 	}
 
-	if (!force && condition->getType() == CONDITION_HASTE && hasCondition(CONDITION_PARALYZE)) {
-		int64_t walkDelay = getWalkDelay();
-		if (walkDelay > 0) {
-			g_scheduler.addEvent(
-			    createSchedulerTask(walkDelay, [=, id = getID()]() { g_game.forceAddCondition(id, condition); }));
+	// TibiaFun (tf.com.pl Game::changeSpeed, game.cpp:5208, refuses while hasteTicks
+	// runs): a haste cannot be slowed or renewed, and it does not lift a paralyze.
+	// A paralyze on top of a paralyze still refreshes it.
+	if (!force) {
+		const ConditionType_t type = condition->getType();
+		if ((type == CONDITION_HASTE && (hasCondition(CONDITION_HASTE) || hasCondition(CONDITION_PARALYZE))) ||
+		    (type == CONDITION_PARALYZE && hasCondition(CONDITION_HASTE))) {
+			delete condition;
 			return false;
 		}
 	}
@@ -1273,7 +1326,7 @@ void Creature::removeCondition(ConditionType_t type, bool force /* = false*/)
 			continue;
 		}
 
-		if (!force && type == CONDITION_PARALYZE) {
+		if (!force && type == CONDITION_PARALYZE && tfs::walk::getRules().slowStepHolds) {
 			int64_t walkDelay = getWalkDelay();
 			if (walkDelay > 0) {
 				g_scheduler.addEvent(
@@ -1301,7 +1354,7 @@ void Creature::removeCondition(ConditionType_t type, ConditionId_t conditionId, 
 			continue;
 		}
 
-		if (!force && type == CONDITION_PARALYZE) {
+		if (!force && type == CONDITION_PARALYZE && tfs::walk::getRules().slowStepHolds) {
 			int64_t walkDelay = getWalkDelay();
 			if (walkDelay > 0) {
 				g_scheduler.addEvent(
@@ -1340,7 +1393,7 @@ void Creature::removeCondition(Condition* condition, bool force /* = false*/)
 		return;
 	}
 
-	if (!force && condition->getType() == CONDITION_PARALYZE) {
+	if (!force && condition->getType() == CONDITION_PARALYZE && tfs::walk::getRules().slowStepHolds) {
 		int64_t walkDelay = getWalkDelay();
 		if (walkDelay > 0) {
 			g_scheduler.addEvent(createSchedulerTask(
@@ -1435,7 +1488,7 @@ int64_t Creature::getStepDuration(Direction dir) const
 {
 	int64_t stepDuration = getStepDuration();
 	if ((dir & DIRECTION_DIAGONAL_MASK) != 0) {
-		stepDuration *= 3;
+		stepDuration *= tfs::walk::getRules().diagonalCost;
 	}
 	return stepDuration;
 }
@@ -1446,32 +1499,9 @@ int64_t Creature::getStepDuration() const
 		return 0;
 	}
 
-	uint32_t calculatedStepSpeed;
-	uint32_t groundSpeed;
-
-	int32_t stepSpeed = getStepSpeed();
-	if (stepSpeed > -Creature::speedB) {
-		calculatedStepSpeed =
-		    floor((Creature::speedA * log((stepSpeed / 2) + Creature::speedB) + Creature::speedC) + 0.5);
-		if (calculatedStepSpeed == 0) {
-			calculatedStepSpeed = 1;
-		}
-	} else {
-		calculatedStepSpeed = 1;
-	}
-
 	Item* ground = tile->getGround();
-	if (ground) {
-		groundSpeed = Item::items[ground->getID()].speed;
-		if (groundSpeed == 0) {
-			groundSpeed = 150;
-		}
-	} else {
-		groundSpeed = 150;
-	}
-
-	double duration = std::floor(1000 * groundSpeed / calculatedStepSpeed);
-	int64_t stepDuration = std::ceil(duration / 50) * 50;
+	uint32_t groundSpeed = ground ? Item::items[ground->getID()].speed : 0;
+	int64_t stepDuration = tfs::walk::getStepDuration(tfs::walk::getRules(), groundSpeed, getStepSpeed());
 
 	const Monster* monster = getMonster();
 	if (monster && monster->isTargetNearby() && !monster->isFleeing() && !monster->getMaster()) {

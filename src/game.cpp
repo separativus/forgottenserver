@@ -5041,17 +5041,6 @@ void Game::parsePlayerNetworkMessage(uint32_t playerId, uint8_t recvByte, Networ
 	g_events->eventPlayerOnNetworkMessage(player, recvByte, msg);
 }
 
-void Game::forceAddCondition(uint32_t creatureId, Condition* condition)
-{
-	Creature* creature = getCreatureByID(creatureId);
-	if (!creature) {
-		delete condition;
-		return;
-	}
-
-	creature->addCondition(condition, true);
-}
-
 void Game::forceRemoveCondition(uint32_t creatureId, ConditionType_t type)
 {
 	Creature* creature = getCreatureByID(creatureId);
