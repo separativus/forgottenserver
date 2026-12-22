@@ -146,14 +146,21 @@ MagicField* Tile::getFieldItem() const
 		return ground->getMagicField();
 	}
 
+	// a thrown field counts before those of the map it lies on
+	MagicField* mapField = nullptr;
 	if (const TileItemVector* items = getItemList()) {
 		for (auto it = items->rbegin(), end = items->rend(); it != end; ++it) {
-			if ((*it)->getMagicField()) {
-				return (*it)->getMagicField();
+			if (MagicField* field = (*it)->getMagicField()) {
+				if (!field->isLoadedFromMap()) {
+					return field;
+				}
+				if (!mapField) {
+					mapField = field;
+				}
 			}
 		}
 	}
-	return nullptr;
+	return mapField;
 }
 
 TrashHolder* Tile::getTrashHolder() const
@@ -937,6 +944,11 @@ void Tile::addThing(int32_t, Thing* thing)
 						MagicField* oldField = (*it)->getMagicField();
 						if (oldField) {
 							if (oldField->isReplaceable()) {
+								if (oldField->isLoadedFromMap()) {
+									// it stays under the new one, as on the old server (tf.com.pl tile.cpp:445)
+									break;
+								}
+
 								removeThing(oldField, 1);
 
 								oldField->setParent(nullptr);
@@ -1583,7 +1595,12 @@ void Tile::resetTileFlags(const Item* item)
 	}
 
 	if (item->getMagicField()) {
-		resetFlag(TILESTATE_MAGICFIELD);
+		const TileItemVector* items = getItemList();
+		if (!items || std::none_of(items->begin(), items->end(), [item](const Item* other) {
+			    return other != item && other->getMagicField();
+		    })) {
+			resetFlag(TILESTATE_MAGICFIELD);
+		}
 	}
 
 	if (item->getMailbox()) {

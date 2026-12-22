@@ -154,6 +154,7 @@ enum ItemParseAttributes_t
 	ITEM_PARSE_SUPPRESSCURSE,
 	ITEM_PARSE_FIELD,
 	ITEM_PARSE_REPLACEABLE,
+	ITEM_PARSE_MAPDECAY,
 	ITEM_PARSE_PARTNERDIRECTION,
 	ITEM_PARSE_LEVELDOOR,
 	ITEM_PARSE_MALETRANSFORMTO,
@@ -395,6 +396,7 @@ public:
 	bool showCharges = false;
 	bool showAttributes = false;
 	bool replaceable = true;
+	bool mapDecay = false; // decays from the map load on, see Item::staysAsDrawn
 	bool pickupable = false;
 	bool rotatable = false;
 	bool useable = false;
