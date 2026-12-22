@@ -11,6 +11,20 @@
 
 extern Game g_game;
 
+bool IOMapSerialize::saveWithRetries(std::string_view what, const std::function<bool()>& save)
+{
+	constexpr uint32_t maxTries = 3;
+	for (uint32_t tries = 0; tries < maxTries; tries++) {
+		if (save()) {
+			return true;
+		}
+	}
+
+	std::cout << "[Error - House save] SAVE FAILED after " << maxTries << " tries: " << what
+	          << ". The database keeps their previous save." << std::endl;
+	return false;
+}
+
 void IOMapSerialize::loadHouseItems(Map* map)
 {
 	int64_t start = OTSYS_TIME();
@@ -359,6 +373,12 @@ bool IOMapSerialize::saveHouseInfo()
 }
 
 bool IOMapSerialize::saveHouse(House* house)
+{
+	return saveWithRetries(fmt::format("items of house {:d} ({:s})", house->getId(), house->getName()),
+	                       [house]() { return saveHouseTiles(house); });
+}
+
+bool IOMapSerialize::saveHouseTiles(House* house)
 {
 	Database& db = Database::getInstance();
 

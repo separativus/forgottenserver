@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS `accounts` (
   `creation` int NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `players` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS `players` (
   UNIQUE KEY `name` (`name`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts` (`id`) ON DELETE CASCADE,
   KEY `vocation` (`vocation`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `account_bans` (
   `account_id` int NOT NULL,
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS `account_bans` (
   PRIMARY KEY (`account_id`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (`banned_by`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `account_ban_history` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS `account_ban_history` (
   PRIMARY KEY (`id`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (`banned_by`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `account_storage` (
   `account_id` int NOT NULL,
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS `account_storage` (
   `value` int NOT NULL,
   PRIMARY KEY (`account_id`, `key`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `ip_bans` (
   `ip` varbinary(16) NOT NULL,
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS `ip_bans` (
   `banned_by` int NOT NULL,
   PRIMARY KEY (`ip`),
   FOREIGN KEY (`banned_by`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_namelocks` (
   `player_id` int NOT NULL,
@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS `player_namelocks` (
   PRIMARY KEY (`player_id`),
   FOREIGN KEY (`player_id`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (`namelocked_by`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `account_viplist` (
   `account_id` int NOT NULL COMMENT 'id of account whose viplist entry it is',
@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS `account_viplist` (
   UNIQUE KEY `account_player_index` (`account_id`,`player_id`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts` (`id`) ON DELETE CASCADE,
   FOREIGN KEY (`player_id`) REFERENCES `players` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guilds` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS `guilds` (
   UNIQUE KEY (`name`),
   UNIQUE KEY (`ownerid`),
   FOREIGN KEY (`ownerid`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guild_invites` (
   `player_id` int NOT NULL DEFAULT '0',
@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS `guild_invites` (
   PRIMARY KEY (`player_id`,`guild_id`),
   FOREIGN KEY (`player_id`) REFERENCES `players` (`id`) ON DELETE CASCADE,
   FOREIGN KEY (`guild_id`) REFERENCES `guilds` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guild_ranks` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS `guild_ranks` (
   `level` int NOT NULL COMMENT 'rank level - leader, vice, member, maybe something else',
   PRIMARY KEY (`id`),
   FOREIGN KEY (`guild_id`) REFERENCES `guilds` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guild_membership` (
   `player_id` int NOT NULL,
@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS `guild_membership` (
   FOREIGN KEY (`player_id`) REFERENCES `players` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (`guild_id`) REFERENCES `guilds` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (`rank_id`) REFERENCES `guild_ranks` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guild_wars` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS `guild_wars` (
   PRIMARY KEY (`id`),
   KEY `guild1` (`guild1`),
   KEY `guild2` (`guild2`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `guildwar_kills` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -206,7 +206,7 @@ CREATE TABLE IF NOT EXISTS `guildwar_kills` (
   `time` bigint NOT NULL,
   PRIMARY KEY (`id`),
   FOREIGN KEY (`warid`) REFERENCES `guild_wars` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `houses` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -225,14 +225,14 @@ CREATE TABLE IF NOT EXISTS `houses` (
   PRIMARY KEY (`id`),
   KEY `owner` (`owner`),
   KEY `town_id` (`town_id`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `house_lists` (
   `house_id` int NOT NULL,
   `listid` int NOT NULL,
   `list` text NOT NULL,
   FOREIGN KEY (`house_id`) REFERENCES `houses` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `market_history` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -247,7 +247,7 @@ CREATE TABLE IF NOT EXISTS `market_history` (
   PRIMARY KEY (`id`),
   KEY `player_id` (`player_id`, `sale`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `market_offers` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -262,12 +262,12 @@ CREATE TABLE IF NOT EXISTS `market_offers` (
   KEY `sale` (`sale`,`itemtype`),
   KEY `created` (`created`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `players_online` (
   `player_id` int NOT NULL,
   PRIMARY KEY (`player_id`)
-) ENGINE=MEMORY DEFAULT CHARACTER SET=utf8;
+) ENGINE=MEMORY DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_deaths` (
   `player_id` int NOT NULL,
@@ -282,7 +282,7 @@ CREATE TABLE IF NOT EXISTS `player_deaths` (
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE,
   KEY `killed_by` (`killed_by`),
   KEY `mostdamage_by` (`mostdamage_by`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_depotitems` (
   `player_id` int NOT NULL,
@@ -293,7 +293,7 @@ CREATE TABLE IF NOT EXISTS `player_depotitems` (
   `attributes` blob NOT NULL,
   UNIQUE KEY `player_id_2` (`player_id`, `sid`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_inboxitems` (
   `player_id` int NOT NULL,
@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS `player_inboxitems` (
   `attributes` blob NOT NULL,
   UNIQUE KEY `player_id_2` (`player_id`, `sid`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_storeinboxitems` (
   `player_id` int NOT NULL,
@@ -315,7 +315,7 @@ CREATE TABLE IF NOT EXISTS `player_storeinboxitems` (
   `attributes` blob NOT NULL,
   UNIQUE KEY `player_id_2` (`player_id`, `sid`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_items` (
   `player_id` int NOT NULL DEFAULT '0',
@@ -326,13 +326,13 @@ CREATE TABLE IF NOT EXISTS `player_items` (
   `attributes` blob NOT NULL,
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE,
   KEY `sid` (`sid`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_spells` (
   `player_id` int NOT NULL,
   `name` varchar(255) NOT NULL,
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_storage` (
   `player_id` int NOT NULL DEFAULT '0',
@@ -340,7 +340,7 @@ CREATE TABLE IF NOT EXISTS `player_storage` (
   `value` int NOT NULL DEFAULT '0',
   PRIMARY KEY (`player_id`,`key`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_outfits` (
   `player_id` int NOT NULL DEFAULT '0',
@@ -348,20 +348,20 @@ CREATE TABLE IF NOT EXISTS `player_outfits` (
   `addons` tinyint unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`player_id`,`outfit_id`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `player_mounts` (
   `player_id` int NOT NULL DEFAULT '0',
   `mount_id` smallint unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`player_id`,`mount_id`),
   FOREIGN KEY (`player_id`) REFERENCES `players`(`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `server_config` (
   `config` varchar(50) NOT NULL,
   `value` varchar(256) NOT NULL DEFAULT '',
   PRIMARY KEY `config` (`config`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `sessions` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -373,13 +373,13 @@ CREATE TABLE IF NOT EXISTS `sessions` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `token` (`token`),
   FOREIGN KEY (`account_id`) REFERENCES `accounts` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `tile_store` (
   `house_id` int NOT NULL,
   `data` longblob NOT NULL,
   FOREIGN KEY (`house_id`) REFERENCES `houses` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 CREATE TABLE IF NOT EXISTS `towns` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -389,7 +389,7 @@ CREATE TABLE IF NOT EXISTS `towns` (
   `posz` int NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8;
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8 COLLATE=utf8mb3_general_ci;
 
 INSERT INTO `server_config` (`config`, `value`) VALUES ('db_version', '37'), ('players_record', '0');
 

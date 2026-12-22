@@ -16,6 +16,9 @@ class Tile;
 class IOMapSerialize
 {
 public:
+	/// Calls save up to three times; when every try fails, one line on the console names what was not saved.
+	static bool saveWithRetries(std::string_view what, const std::function<bool()>& save);
+
 	static void loadHouseItems(Map* map);
 	static bool saveHouseItems();
 	static bool loadHouseInfo();
@@ -24,6 +27,7 @@ public:
 	static bool saveHouse(House* house);
 
 private:
+	static bool saveHouseTiles(House* house);
 	static void saveItem(PropWriteStream& stream, const Item* item);
 	static void saveTile(PropWriteStream& stream, const Tile* tile);
 

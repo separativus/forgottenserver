@@ -40,26 +40,12 @@ bool Map::loadMap(const std::string& identifier, bool loadHouses)
 
 bool Map::save()
 {
-	bool saved = false;
-	for (uint32_t tries = 0; tries < 3; tries++) {
-		if (IOMapSerialize::saveHouseInfo()) {
-			saved = true;
-			break;
-		}
-	}
-
-	if (!saved) {
-		return false;
-	}
-
-	saved = false;
-	for (uint32_t tries = 0; tries < 3; tries++) {
-		if (IOMapSerialize::saveHouseItems()) {
-			saved = true;
-			break;
-		}
-	}
-	return saved;
+	// The items are saved even when the house info failed: they are the players' property. The info still goes first,
+	// tile_store needs the houses row of a house that is new on the map.
+	const bool infoSaved =
+	    IOMapSerialize::saveWithRetries("owners, rents and access lists of all houses", IOMapSerialize::saveHouseInfo);
+	const bool itemsSaved = IOMapSerialize::saveWithRetries("items of all houses", IOMapSerialize::saveHouseItems);
+	return infoSaved && itemsSaved;
 }
 
 Tile* Map::getTile(uint16_t x, uint16_t y, uint8_t z) const
