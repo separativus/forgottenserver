@@ -166,7 +166,12 @@ public:
 	void setCurrentOutfit(Outfit_t outfit) { currentOutfit = outfit; }
 	const Outfit_t getDefaultOutfit() const { return defaultOutfit; }
 	bool isInvisible() const;
-	ZoneType_t getZone() const { return getTile()->getZone(); }
+	ZoneType_t getZone() const
+	{
+		// Monster:onSpawn runs before the monster is placed
+		const Tile* tile = getTile();
+		return tile ? tile->getZone() : ZONE_NORMAL;
+	}
 
 	// creature icons
 	CreatureIconHashMap& getIcons() { return creatureIcons; }

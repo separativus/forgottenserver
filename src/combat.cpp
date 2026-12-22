@@ -1426,6 +1426,17 @@ void MagicField::onStepInField(Creature* creature)
 			}
 		}
 
+		// Every step into a field deals its whole first hit and starts the series again, also on a creature that burns
+		// already (tf.com.pl game.cpp:3544-3570 and 3585, creature.cpp:172): addCondition alone would deal one tick of
+		// the series. This function also runs for a field that was just laid or burnt down to its next state under the
+		// creature. Its decay has not started yet, and it is no step.
+		// Players only: for a monster the removal counts as the end of its burn (Monster::onEndCondition), which
+		// takes its permission to cross fields and can clear its damage map (tibiafun-tfs-migration#262).
+		const bool isStep = getDuration() == 0 || getDecaying() == DECAYING_TRUE;
+		if (isStep && creature->getPlayer()) {
+			creature->removeCondition(conditionCopy->getType(), conditionCopy->getId(), true);
+		}
+
 		creature->addCondition(conditionCopy);
 	}
 }

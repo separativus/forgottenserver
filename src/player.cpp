@@ -4068,11 +4068,16 @@ double Player::getLostPercent() const
 {
 	int32_t deathLosePercent = getNumber(ConfigManager::DEATH_LOSE_PERCENT);
 	if (deathLosePercent != -1) {
+		// the old server's rule (tf.com.pl player.cpp:2228 and 2317): four blessings protect from every loss, fewer do
+		// not soften it (three keep the items, which is the datapack's drop script)
+		if (blessings.count() >= 4) {
+			return 0;
+		}
+
 		if (isPromoted()) {
 			deathLosePercent -= 3;
 		}
 
-		deathLosePercent -= blessings.count();
 		return std::max<int32_t>(0, deathLosePercent) / 100.;
 	}
 
