@@ -134,7 +134,13 @@ bool Database::commit()
 bool Database::executeQuery(const std::string& query)
 {
 	std::lock_guard<std::recursive_mutex> lockGuard(databaseLock);
-	return ::executeQuery(handle, query, retryQueries);
+	if (!::executeQuery(handle, query, retryQueries)) {
+		return false;
+	}
+
+	// a statement that returns rows (SELECT, OPTIMIZE TABLE) blocks the connection until they are read
+	mysql_free_result(mysql_store_result(handle.get()));
+	return true;
 }
 
 DBResult_ptr Database::storeQuery(std::string_view query)

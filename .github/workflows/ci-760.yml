@@ -14,8 +14,8 @@ concurrency:
 # ---------------------------------------------------------------------------
 # The 7.60 branch is the engine that separativus/tibiafun-tfs-migration ships,
 # so CI compiles it the way that repository's Dockerfiles/server does — debian
-# bookworm, LuaJIT, HTTP off (the HTTP login service is 13.x-only). The
-# inherited upstream workflows were removed from this branch.
+# trixie, LuaJIT. The inherited upstream workflows were removed from this
+# branch.
 #
 # Jobs run on the self-hosted pool on the migration host (label `tfs`, 2
 # runners, provisioned by scripts/install-github-runners.sh in that repo).
@@ -26,11 +26,11 @@ concurrency:
 # ---------------------------------------------------------------------------
 
 env:
-  BUILDER_IMAGE: tfs-bookworm-build
+  BUILDER_IMAGE: tfs-trixie-build
 
 jobs:
   build:
-    name: Build (bookworm / LuaJIT)
+    name: Build (trixie / LuaJIT)
     runs-on: [self-hosted, tfs]
     timeout-minutes: 60
     steps:
@@ -50,7 +50,7 @@ jobs:
         # frame pointers for backtraces; asserts stay on (no -DNDEBUG).
         run: |
           docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src "$BUILDER_IMAGE" \
-            sh -c 'cmake -S . -B build-ci -DHTTP=OFF -DUSE_LUAJIT=ON -DBUILD_TESTING=ON \
+            sh -c 'cmake -S . -B build-ci -DUSE_LUAJIT=ON -DBUILD_TESTING=ON \
                      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
                      "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g -fno-omit-frame-pointer" &&
                    cmake --build build-ci -j"$(nproc)"'

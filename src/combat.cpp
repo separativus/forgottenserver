@@ -575,9 +575,10 @@ void Combat::combatTileEffects(const SpectatorVec& spectators, Creature* caster,
 						itemId = ITEM_POISONFIELD_NOPVP;
 					} else if (itemId == ITEM_ENERGYFIELD_PVP) {
 						itemId = ITEM_ENERGYFIELD_NOPVP;
-					} else if (itemId == ITEM_MAGICWALL) {
+					} else if (itemId == ITEM_MAGICWALL && Item::items[ITEM_MAGICWALL_NOPVP].id != 0) {
+						// the 7.6 item set has neither this one nor the wild growth below: the normal ones stay
 						itemId = ITEM_MAGICWALL_NOPVP;
-					} else if (itemId == ITEM_WILDGROWTH) {
+					} else if (itemId == ITEM_WILDGROWTH && Item::items[ITEM_WILDGROWTH_NOPVP].id != 0) {
 						itemId = ITEM_WILDGROWTH_NOPVP;
 					}
 				} else if (itemId == ITEM_FIREFIELD_PVP_FULL || itemId == ITEM_POISONFIELD_PVP ||
@@ -588,7 +589,7 @@ void Combat::combatTileEffects(const SpectatorVec& spectators, Creature* caster,
 		}
 
 		Item* item = Item::CreateItem(itemId);
-		if (caster) {
+		if (caster && item) {
 			item->setOwner(caster->getID());
 		}
 
@@ -1424,6 +1425,17 @@ void MagicField::onStepInField(Creature* creature)
 			if (!harmfulField || (OTSYS_TIME() - createTime <= 5000) || creature->hasBeenAttacked(ownerId)) {
 				conditionCopy->setParam(CONDITION_PARAM_OWNER, ownerId);
 			}
+		}
+
+		// Every step into a field deals its whole first hit and starts the series again, also on a creature that burns
+		// already (tf.com.pl game.cpp:3544-3570 and 3585, creature.cpp:172): addCondition alone would deal one tick of
+		// the series. This function also runs for a field that was just laid or burnt down to its next state under the
+		// creature. Its decay has not started yet, and it is no step.
+		// Players only: for a monster the removal counts as the end of its burn (Monster::onEndCondition), which
+		// takes its permission to cross fields and can clear its damage map (tibiafun-tfs-migration#262).
+		const bool isStep = getDuration() == 0 || getDecaying() == DECAYING_TRUE;
+		if (isStep && creature->getPlayer()) {
+			creature->removeCondition(conditionCopy->getType(), conditionCopy->getId(), true);
 		}
 
 		creature->addCondition(conditionCopy);

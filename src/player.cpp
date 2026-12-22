@@ -1126,6 +1126,8 @@ void Player::onCreatureAppear(Creature* creature, bool isLogin)
 	Creature::onCreatureAppear(creature, isLogin);
 
 	if (isLogin && creature == this) {
+		startLoginProtection();
+
 		sendItems();
 		onEquipInventory();
 
@@ -1308,7 +1310,9 @@ void Player::onWalk(Direction& dir)
 {
 	Creature::onWalk(dir);
 	setNextActionTask(nullptr);
-	setNextAction(OTSYS_TIME() + getStepDuration(dir));
+	if (tfs::walk::getRules().slowStepHolds || !hasCondition(CONDITION_PARALYZE)) {
+		setNextAction(OTSYS_TIME() + getStepDuration(dir));
+	}
 }
 
 void Player::onCreatureMove(Creature* creature, const Tile* newTile, const Position& newPos, const Tile* oldTile,
@@ -1945,6 +1949,11 @@ BlockType_t Player::blockHit(Creature* attacker, CombatType_t combatType, int32_
                              bool checkDefense /* = false*/, bool checkArmor /* = false*/, bool field /* = false*/,
                              bool ignoreResistances /* = false*/)
 {
+	if (combatType != COMBAT_HEALING && isLoginProtected()) {
+		damage = 0;
+		return BLOCK_IMMUNITY;
+	}
+
 	BlockType_t blockType =
 	    Creature::blockHit(attacker, combatType, damage, checkDefense, checkArmor, field, ignoreResistances);
 
@@ -3324,8 +3333,27 @@ bool Player::setFollowCreature(Creature* creature)
 	return true;
 }
 
+void Player::startLoginProtection()
+{
+	loginProtectionEnd = OTSYS_TIME() + LOGIN_PROTECTION_TIME;
+	// refuses the offensive spells and runes of the player (Spell::playerSpellCheck)
+	addCondition(Condition::createCondition(CONDITIONID_DEFAULT, CONDITION_PACIFIED, LOGIN_PROTECTION_TIME, 0));
+}
+
 bool Player::setAttackedCreature(Creature* creature)
 {
+	// tf.com.pl game.cpp:4632: neither side of a login protection can be fought
+	if (creature) {
+		const Player* target = creature->getPlayer();
+		if (isLoginProtected() || (target && target->isLoginProtected())) {
+			sendCancelMessage(target ? RETURNVALUE_YOUMAYNOTATTACKTHISPLAYER
+			                         : RETURNVALUE_YOUMAYNOTATTACKTHISCREATURE);
+			sendCancelTarget();
+			setAttackedCreature(nullptr);
+			return false;
+		}
+	}
+
 	if (!Creature::setAttackedCreature(creature)) {
 		sendCancelTarget();
 		return false;
@@ -4068,11 +4096,16 @@ double Player::getLostPercent() const
 {
 	int32_t deathLosePercent = getNumber(ConfigManager::DEATH_LOSE_PERCENT);
 	if (deathLosePercent != -1) {
+		// the old server's rule (tf.com.pl player.cpp:2228 and 2317): four blessings protect from every loss, fewer do
+		// not soften it (three keep the items, which is the datapack's drop script)
+		if (blessings.count() >= 4) {
+			return 0;
+		}
+
 		if (isPromoted()) {
 			deathLosePercent -= 3;
 		}
 
-		deathLosePercent -= blessings.count();
 		return std::max<int32_t>(0, deathLosePercent) / 100.;
 	}
 

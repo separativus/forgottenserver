@@ -1388,9 +1388,11 @@ ReturnValue Game::internalAddItem(Cylinder* toCylinder, Item* item, int32_t inde
 	}
 
 	if (item->getDuration() > 0) {
-		item->incrementReferenceCounter();
-		item->setDecaying(DECAYING_TRUE);
-		toDecayItems.push_front(item);
+		if (item->getDecaying() != DECAYING_TRUE) {
+			item->incrementReferenceCounter();
+			item->setDecaying(DECAYING_TRUE);
+			toDecayItems.push_front(item);
+		}
 	}
 
 	return RETURNVALUE_NOERROR;
@@ -1691,7 +1693,7 @@ Item* Game::transformItem(Item* item, uint16_t newId, int32_t newCount /*= -1*/)
 					newItemId = item->getDecayTo();
 				}
 
-				if (newItemId < 0) {
+				if (newItemId <= 0) {
 					internalRemoveItem(item);
 					return nullptr;
 				} else if (newItemId != newId) {
@@ -3486,13 +3488,18 @@ bool Game::playerSpeakTo(Player* player, SpeakClasses type, const std::string& r
 
 	// TibiaFun: open the receiver's private chat window first and deliver the
 	// text shortly after — a message arriving in the same frame the window is
-	// created in lands in the Default console instead of the window.
-	toPlayer->sendOpenPrivateChannel(player->getName());
+	// created in lands in the Default console instead of the window. Messages
+	// that open nothing wait as well, so none overtakes the one before it.
+	const bool delayed = toPlayer->openMessageWindow(player->getName());
 	toPlayer->onCreatureSay(player, type, text);
-	g_scheduler.addEvent(createSchedulerTask(
-	    150, [this, senderId = player->getID(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
-		    deliverPrivateMessage(senderId, receiverId, type, text);
-	    }));
+	if (delayed) {
+		g_scheduler.addEvent(createSchedulerTask(
+		    150, [this, senderId = player->getID(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
+			    deliverPrivateMessage(senderId, receiverId, type, text);
+		    }));
+	} else {
+		toPlayer->sendPrivateMessage(player, type, text);
+	}
 
 	if (toPlayer->isInGhostMode() && !player->canSeeGhostMode(toPlayer)) {
 		player->sendTextMessage(MESSAGE_STATUS_SMALL, "A player with this name is not online.");
@@ -5037,17 +5044,6 @@ void Game::parsePlayerNetworkMessage(uint32_t playerId, uint8_t recvByte, Networ
 	}
 
 	g_events->eventPlayerOnNetworkMessage(player, recvByte, msg);
-}
-
-void Game::forceAddCondition(uint32_t creatureId, Condition* condition)
-{
-	Creature* creature = getCreatureByID(creatureId);
-	if (!creature) {
-		delete condition;
-		return;
-	}
-
-	creature->addCondition(condition, true);
 }
 
 void Game::forceRemoveCondition(uint32_t creatureId, ConditionType_t type)

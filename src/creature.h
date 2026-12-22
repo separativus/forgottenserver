@@ -57,6 +57,29 @@ static constexpr int32_t EVENT_CHECK_CREATURE_INTERVAL = (EVENT_CREATURE_THINK_I
 static constexpr uint32_t CREATURE_ID_MIN = 0x10000000;
 static constexpr uint32_t CREATURE_ID_MAX = std::numeric_limits<uint32_t>::max();
 
+namespace tfs::walk {
+
+/// How creatures walk. The client times the walk animation by itself, so these
+/// numbers belong to the client version and not to the game.
+struct Rules
+{
+	bool classicFormula;  ///< plain 1000 * ground / speed instead of the logarithmic one
+	int32_t diagonalCost; ///< a diagonal step in straight steps
+	int32_t maxBaseSpeed; ///< where the speed gained by level stops
+	int32_t maxSpeed;     ///< fastest a player walks, haste and equipment included
+	bool slowStepHolds;   ///< a paralyzed step delays item use and the cure until it is over
+};
+
+const Rules& getRules(bool classic);
+/// The rules config.lua asks for (classicWalking).
+const Rules& getRules();
+
+int32_t getBaseSpeed(const Rules& rules, uint32_t vocationSpeed, uint32_t level);
+/// Milliseconds for one straight step.
+int64_t getStepDuration(const Rules& rules, uint32_t groundSpeed, int32_t speed);
+
+} // namespace tfs::walk
+
 class FrozenPathingConditionCall
 {
 public:
@@ -147,6 +170,12 @@ public:
 		if (getSpeed() <= 0) {
 			stopEventWalk();
 			cancelNextWalk = true;
+		} else if (eventWalk != 0 && getSpeed() > oldSpeed) {
+			// the next step was timed with the old speed, up to 15 s for a paralyzed player
+			const bool cancelled = cancelNextWalk;
+			stopEventWalk();
+			addEventWalk();
+			cancelNextWalk = cancelled;
 		} else if (oldSpeed <= 0 && !listWalkDir.empty()) {
 			addEventWalk();
 		}
@@ -166,7 +195,12 @@ public:
 	void setCurrentOutfit(Outfit_t outfit) { currentOutfit = outfit; }
 	const Outfit_t getDefaultOutfit() const { return defaultOutfit; }
 	bool isInvisible() const;
-	ZoneType_t getZone() const { return getTile()->getZone(); }
+	ZoneType_t getZone() const
+	{
+		// Monster:onSpawn runs before the monster is placed
+		const Tile* tile = getTile();
+		return tile ? tile->getZone() : ZONE_NORMAL;
+	}
 
 	// creature icons
 	CreatureIconHashMap& getIcons() { return creatureIcons; }

@@ -61,6 +61,11 @@ mapAuthor = "Komic"
 -- NOTE: classicAttackSpeed set to true makes players constantly attack at regular
 -- intervals regardless of other actions such as item (potion) use. This setting
 -- may cause high CPU usage with many players and potentially affect performance!
+-- NOTE: classicWalking set to true walks the way a 7.x client animates it: a step
+-- takes 1000 * ground speed / speed milliseconds, a diagonal step twice that, the
+-- base speed stops rising at 900 (level 341) and no player walks faster than 1000.
+-- Set it to false for clients that use the newer rules: logarithmic step formula in
+-- beats of 50 ms, diagonal steps three times as long, speed up to 1500.
 -- NOTE: forceMonsterTypesOnLoad loads all monster types on startup to validate them.
 -- You can disable it to save some memory if you don't see any errors at startup.
 allowChangeOutfit = true
@@ -70,6 +75,7 @@ maxMessageBuffer = 4
 emoteSpells = false
 classicEquipmentSlots = false
 classicAttackSpeed = false
+classicWalking = true
 showScriptsLogInConsole = false
 yellMinimumLevel = 2
 yellAlwaysAllowPremium = false
