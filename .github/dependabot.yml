@@ -1,12 +1,9 @@
 # Dependabot reads this file from the default branch, which is 7.60 — the
 # branch this fork actually develops and the engine
-# separativus/tibiafun-tfs-migration ships. master stays a byte-identical
-# mirror of otland/forgottenserver so it can always be fast-forwarded.
+# separativus/tibiafun-tfs-migration ships.
 #
 # Weekly, Monday morning, Berlin time, matching the other repositories on the
-# migration host. vcpkg has no dependabot ecosystem, and no build of this
-# branch goes through vcpkg (ci-760.yml and the migration repo compile against
-# debian packages), so nothing moves vcpkg.json's baseline.
+# migration host.
 #
 # Container images are not Dependabot's: CI uses pinned Harbor mirror
 # references written in the workflow and the builder Dockerfile, which the
