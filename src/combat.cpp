@@ -1407,8 +1407,9 @@ void MagicField::onStepInField(Creature* creature)
 	const ItemType& it = items[getID()];
 	if (it.conditionDamage) {
 		// This function also runs for a field that was just laid or burnt down to its next state under the creature. Its
-		// decay has not started yet, and it is no step. Burning down does nothing (tf.com.pl game.cpp:5413-5469).
-		const bool isStep = getDuration() == 0 || getDecaying() == DECAYING_TRUE;
+		// decay has not started yet, and it is no step. Burning down does nothing (tf.com.pl game.cpp:5413-5469). A
+		// field of the map never starts to decay.
+		const bool isStep = isLoadedFromMap() || getDuration() == 0 || getDecaying() == DECAYING_TRUE;
 		if (!isStep && getID() != laidId) {
 			return;
 		}

@@ -8,6 +8,7 @@ set(tests_SRC
     ${CMAKE_CURRENT_LIST_DIR}/test_housesave.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_items.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_loginprotection.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_mapdecay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_matrixarea.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_messagewindow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_player.cpp

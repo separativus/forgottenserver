@@ -294,16 +294,16 @@ bool IOMap::parseTileArea(OTB::Loader& loader, const OTB::Node& tileAreaNode, Ma
 
 						if (tile) {
 							tile->internalAddThing(item);
-							item->startDecaying();
 							item->setLoadedFromMap(true);
+							item->startDecaying();
 						} else if (item->isGroundTile()) {
 							delete ground_item;
 							ground_item = item;
 						} else {
 							tile = createTile(ground_item, item, x, y, z);
 							tile->internalAddThing(item);
-							item->startDecaying();
 							item->setLoadedFromMap(true);
+							item->startDecaying();
 						}
 					}
 					break;
@@ -356,16 +356,16 @@ bool IOMap::parseTileArea(OTB::Loader& loader, const OTB::Node& tileAreaNode, Ma
 
 				if (tile) {
 					tile->internalAddThing(item);
-					item->startDecaying();
 					item->setLoadedFromMap(true);
+					item->startDecaying();
 				} else if (item->isGroundTile()) {
 					delete ground_item;
 					ground_item = item;
 				} else {
 					tile = createTile(ground_item, item, x, y, z);
 					tile->internalAddThing(item);
-					item->startDecaying();
 					item->setLoadedFromMap(true);
+					item->startDecaying();
 				}
 			}
 		}

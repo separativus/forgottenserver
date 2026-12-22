@@ -167,6 +167,14 @@ public:
 	}
 	void onStepInField(Creature* creature);
 
+	// A field drawn on the map stays: the old server let only thrown fields decay (tf.com.pl game.cpp:421 and 456)
+	void startDecaying() override
+	{
+		if (!isLoadedFromMap()) {
+			Item::startDecaying();
+		}
+	}
+
 private:
 	int64_t createTime;
 	uint16_t laidId; // the state it was created in; a field that burns down changes its id in place
