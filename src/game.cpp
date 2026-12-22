@@ -4074,6 +4074,16 @@ bool Game::combatChangeHealth(Creature* attacker, Creature* target, CombatDamage
 		TextMessage message;
 		message.position = targetPos;
 
+		if (attackerPlayer) {
+			if (int32_t bonus = attackerPlayer->getBlessingDamageBonus(damage.origin, healthChange)) {
+				message.type = MESSAGE_EVENT_DEFAULT;
+				message.text = fmt::format("The Gods added to your attack {:d} hitpoints.", bonus);
+				attackerPlayer->sendCombatMessage(message);
+				damage.primary.value += bonus;
+				healthChange += bonus;
+			}
+		}
+
 		SpectatorVec spectators;
 		if (targetPlayer &&
 		    (target->hasCondition(CONDITION_MANASHIELD) || target->hasCondition(CONDITION_MANASHIELD_BREAKABLE)) &&

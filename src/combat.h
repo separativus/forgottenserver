@@ -106,6 +106,9 @@ public:
 	static void doTargetCombat(Creature* caster, Creature* target, CombatDamage& damage, const CombatParams& params);
 	static void doAreaCombat(Creature* caster, const Position& position, const AreaCombat* area, CombatDamage& damage,
 	                         const CombatParams& params);
+	/// @p rollDamage is asked once for each creature hit.
+	static void doAreaCombat(Creature* caster, const Position& position, const AreaCombat* area,
+	                         const std::function<CombatDamage()>& rollDamage, const CombatParams& params);
 
 	bool setCallback(CallBackParam_t key);
 	CallBack* getCallback(CallBackParam_t key);
@@ -143,7 +146,7 @@ private:
 class MagicField final : public Item
 {
 public:
-	explicit MagicField(uint16_t type) : Item(type), createTime(OTSYS_TIME()) {}
+	explicit MagicField(uint16_t type) : Item(type), createTime(OTSYS_TIME()), laidId(type) {}
 
 	MagicField* getMagicField() override { return this; }
 	const MagicField* getMagicField() const override { return this; }
@@ -166,6 +169,7 @@ public:
 
 private:
 	int64_t createTime;
+	uint16_t laidId; // the state it was created in; a field that burns down changes its id in place
 };
 
 #endif // FS_COMBAT_H

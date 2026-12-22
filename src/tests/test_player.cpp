@@ -64,3 +64,32 @@ BOOST_AUTO_TEST_CASE(test_a_creature_without_a_tile_is_in_no_special_zone)
 	Player player(nullptr);
 	BOOST_TEST(player.getZone() == ZONE_NORMAL);
 }
+
+// tf.com.pl game.cpp:285-321: "blessing > 1", damage*9/100 in whole numbers
+BOOST_AUTO_TEST_CASE(test_two_blessings_add_nine_percent_to_magic_damage)
+{
+	Player player(nullptr);
+	player.addBlessing(0);
+	BOOST_TEST(player.getBlessingDamageBonus(ORIGIN_SPELL, 1000) == 0);
+
+	player.addBlessing(3);
+	for (CombatOrigin origin : {ORIGIN_SPELL, ORIGIN_WAND, ORIGIN_CONDITION}) {
+		BOOST_TEST(player.getBlessingDamageBonus(origin, 1000) == 90);
+		BOOST_TEST(player.getBlessingDamageBonus(origin, 111) == 9);
+		BOOST_TEST(player.getBlessingDamageBonus(origin, 11) == 0);
+	}
+	for (CombatOrigin origin : {ORIGIN_NONE, ORIGIN_MELEE, ORIGIN_RANGED, ORIGIN_REFLECT}) {
+		BOOST_TEST(player.getBlessingDamageBonus(origin, 1000) == 0);
+	}
+
+	for (uint8_t i = 0; i < 5; ++i) {
+		player.addBlessing(i);
+	}
+	BOOST_TEST(player.getBlessingDamageBonus(ORIGIN_SPELL, 1000) == 90);
+
+	// what a death does
+	for (uint8_t i = 0; i < 6; ++i) {
+		player.removeBlessing(i);
+	}
+	BOOST_TEST(player.getBlessingDamageBonus(ORIGIN_SPELL, 1000) == 0);
+}

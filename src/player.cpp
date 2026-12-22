@@ -2046,6 +2046,16 @@ BlockType_t Player::blockHit(Creature* attacker, CombatType_t combatType, int32_
 	return blockType;
 }
 
+int32_t Player::getBlessingDamageBonus(CombatOrigin origin, int32_t damage) const
+{
+	// TibiaFun blessing (tf.com.pl game.cpp:285-321, config.lua:373): from two blessings on, spells, runes, wands and
+	// the burn or poison they leave deal 9% more. The blow or shot of a weapon does not (game.cpp:516-614).
+	if (blessings.count() < 2 || (origin != ORIGIN_SPELL && origin != ORIGIN_WAND && origin != ORIGIN_CONDITION)) {
+		return 0;
+	}
+	return damage * 9 / 100;
+}
+
 Connection::Address Player::getIP() const
 {
 	if (client) {

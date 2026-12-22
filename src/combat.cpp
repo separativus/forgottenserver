@@ -710,8 +710,7 @@ void Combat::doCombat(Creature* caster, const Position& position) const
 {
 	// area combat callback function
 	if (params.combatType != COMBAT_NONE) {
-		CombatDamage damage = getCombatDamage(caster, nullptr);
-		doAreaCombat(caster, position, area.get(), damage, params);
+		doAreaCombat(caster, position, area.get(), [=, this]() { return getCombatDamage(caster, nullptr); }, params);
 	} else {
 		auto tiles = caster ? getCombatArea(caster->getPosition(), position, area.get())
 		                    : getCombatArea(position, position, area.get());
@@ -889,22 +888,16 @@ void Combat::doTargetCombat(Creature* caster, Creature* target, CombatDamage& da
 void Combat::doAreaCombat(Creature* caster, const Position& position, const AreaCombat* area, CombatDamage& damage,
                           const CombatParams& params)
 {
+	doAreaCombat(caster, position, area, [&damage]() { return damage; }, params);
+}
+
+void Combat::doAreaCombat(Creature* caster, const Position& position, const AreaCombat* area,
+                          const std::function<CombatDamage()>& rollDamage, const CombatParams& params)
+{
 	auto tiles =
 	    caster ? getCombatArea(caster->getPosition(), position, area) : getCombatArea(position, position, area);
 
 	Player* casterPlayer = caster ? caster->getPlayer() : nullptr;
-	int32_t criticalPrimary = 0;
-	int32_t criticalSecondary = 0;
-	if (!damage.critical && damage.primary.type != COMBAT_HEALING && casterPlayer &&
-	    damage.origin != ORIGIN_CONDITION) {
-		uint16_t chance = casterPlayer->getSpecialSkill(SPECIALSKILL_CRITICALHITCHANCE);
-		uint16_t skill = casterPlayer->getSpecialSkill(SPECIALSKILL_CRITICALHITAMOUNT);
-		if (chance > 0 && skill > 0 && uniform_random(1, 100) <= chance) {
-			criticalPrimary = std::round(damage.primary.value * (skill / 10000.));
-			criticalSecondary = std::round(damage.secondary.value * (skill / 10000.));
-			damage.critical = true;
-		}
-	}
 
 	int32_t maxX = 0;
 	int32_t maxY = 0;
@@ -964,6 +957,21 @@ void Combat::doAreaCombat(Creature* caster, const Position& position, const Area
 	leechCombat.leeched = true;
 
 	for (Creature* creature : toDamageCreatures) {
+		// every creature takes a roll of its own, critical bonus included (tf.com.pl game.cpp:205-222)
+		CombatDamage damage = rollDamage();
+		int32_t criticalPrimary = 0;
+		int32_t criticalSecondary = 0;
+		if (!damage.critical && damage.primary.type != COMBAT_HEALING && casterPlayer &&
+		    damage.origin != ORIGIN_CONDITION) {
+			uint16_t chance = casterPlayer->getSpecialSkill(SPECIALSKILL_CRITICALHITCHANCE);
+			uint16_t skill = casterPlayer->getSpecialSkill(SPECIALSKILL_CRITICALHITAMOUNT);
+			if (chance > 0 && skill > 0 && uniform_random(1, 100) <= chance) {
+				criticalPrimary = std::round(damage.primary.value * (skill / 10000.));
+				criticalSecondary = std::round(damage.secondary.value * (skill / 10000.));
+				damage.critical = true;
+			}
+		}
+
 		CombatDamage damageCopy = damage; // we cannot avoid copying here, because we don't know if it's player combat
 		                                  // or not, so we can't modify the initial damage.
 		bool playerCombatReduced = false;
@@ -1398,7 +1406,14 @@ void MagicField::onStepInField(Creature* creature)
 
 	const ItemType& it = items[getID()];
 	if (it.conditionDamage) {
-		Condition* conditionCopy = it.conditionDamage->clone();
+		// This function also runs for a field that was just laid or burnt down to its next state under the creature. Its
+		// decay has not started yet, and it is no step. Burning down does nothing (tf.com.pl game.cpp:5413-5469).
+		const bool isStep = getDuration() == 0 || getDecaying() == DECAYING_TRUE;
+		if (!isStep && getID() != laidId) {
+			return;
+		}
+
+		ConditionDamage* conditionCopy = it.conditionDamage->clone();
 		uint32_t ownerId = getOwner();
 		if (ownerId) {
 			bool harmfulField = true;
@@ -1429,13 +1444,13 @@ void MagicField::onStepInField(Creature* creature)
 
 		// Every step into a field deals its whole first hit and starts the series again, also on a creature that burns
 		// already (tf.com.pl game.cpp:3544-3570 and 3585, creature.cpp:172): addCondition alone would deal one tick of
-		// the series. This function also runs for a field that was just laid or burnt down to its next state under the
-		// creature. Its decay has not started yet, and it is no step.
-		// Players only: for a monster the removal counts as the end of its burn (Monster::onEndCondition), which
-		// takes its permission to cross fields and can clear its damage map (tibiafun-tfs-migration#262).
-		const bool isStep = getDuration() == 0 || getDecaying() == DECAYING_TRUE;
-		if (isStep && creature->getPlayer()) {
-			creature->removeCondition(conditionCopy->getType(), conditionCopy->getId(), true);
+		// the series. In place, because to remove the burn would be its end for a monster (Monster::onEndCondition),
+		// which takes its permission to cross fields and can clear its damage map.
+		Condition* running = isStep ? creature->getCondition(conditionCopy->getType(), conditionCopy->getId()) : nullptr;
+		if (running) {
+			static_cast<ConditionDamage*>(running)->restart(creature, *conditionCopy);
+			delete conditionCopy;
+			return;
 		}
 
 		creature->addCondition(conditionCopy);

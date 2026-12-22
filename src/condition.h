@@ -267,6 +267,11 @@ public:
 	int32_t getParam(ConditionParam_t param) override;
 
 	bool addDamage(int32_t rounds, int32_t time, int32_t value);
+
+	/// Deals the whole first hit of @p condition and starts its series from the beginning, in place: for the creature
+	/// the condition neither ends nor begins.
+	void restart(Creature* creature, const ConditionDamage& condition);
+
 	bool doForceUpdate() const { return forceUpdate; }
 	int32_t getTotalDamage() const;
 
