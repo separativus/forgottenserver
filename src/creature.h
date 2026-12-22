@@ -292,7 +292,6 @@ public:
 	virtual void onAddCondition(ConditionType_t type);
 	virtual void onAddCombatCondition(ConditionType_t type);
 	virtual void onEndCondition(ConditionType_t type);
-	void onTickCondition(ConditionType_t type, bool& bRemove);
 	virtual void onCombatRemoveCondition(Condition* condition);
 	virtual void onAttackedCreature(Creature*, bool = true) {}
 	virtual void onAttacked();

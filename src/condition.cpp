@@ -1265,28 +1265,20 @@ bool ConditionDamage::executeCondition(Creature* creature, int32_t interval)
 	} else if (!damageList.empty()) {
 		IntervalInfo& damageInfo = damageList.front();
 
-		bool bRemove = (ticks != -1);
-		creature->onTickCondition(getType(), bRemove);
+		// The series is used up wherever the creature stands, in a field too (tf.com.pl game.cpp:5160-5180): only a
+		// new step into a field starts it again.
 		damageInfo.timeLeft -= interval;
 
 		if (damageInfo.timeLeft <= 0) {
 			int32_t damage = damageInfo.value;
 
-			if (bRemove) {
+			if (ticks != -1) {
 				damageList.pop_front();
 			} else {
 				damageInfo.timeLeft = damageInfo.interval;
 			}
 
 			doDamage(creature, damage);
-		}
-
-		if (!bRemove) {
-			if (ticks > 0) {
-				endTime += interval;
-			}
-
-			interval = 0;
 		}
 	}
 
@@ -1387,6 +1379,18 @@ void ConditionDamage::addCondition(Creature* creature, const Condition* conditio
 				doDamage(creature, damage);
 			}
 		}
+	}
+}
+
+void ConditionDamage::restart(Creature* creature, const ConditionDamage& condition)
+{
+	*this = condition;
+	Condition::startCondition(creature);
+	init();
+
+	// The hit comes last: it can run a script that removes this condition.
+	if (!delayed) {
+		doDamage(creature, initDamage);
 	}
 }
 

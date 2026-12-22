@@ -40,26 +40,16 @@ bool Map::loadMap(const std::string& identifier, bool loadHouses)
 
 bool Map::save()
 {
-	bool saved = false;
-	for (uint32_t tries = 0; tries < 3; tries++) {
-		if (IOMapSerialize::saveHouseInfo()) {
-			saved = true;
-			break;
-		}
-	}
-
-	if (!saved) {
-		return false;
-	}
-
-	saved = false;
-	for (uint32_t tries = 0; tries < 3; tries++) {
-		if (IOMapSerialize::saveHouseItems()) {
-			saved = true;
-			break;
-		}
-	}
-	return saved;
+	// The items are saved even when the house info failed: they are the players' property. Waiting for somebody else's
+	// lock costs at most 10 s per try instead of 50 s (a day for a table lock), so that all six tries fit into the 120
+	// seconds the container gets to stop.
+	Database& db = Database::getInstance();
+	db.executeQuery("SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10");
+	const bool infoSaved =
+	    IOMapSerialize::saveWithRetries("owners, rents and access lists of all houses", IOMapSerialize::saveHouseInfo);
+	const bool itemsSaved = IOMapSerialize::saveWithRetries("items of all houses", IOMapSerialize::saveHouseItems);
+	db.executeQuery("SET SESSION innodb_lock_wait_timeout = DEFAULT, lock_wait_timeout = DEFAULT");
+	return infoSaved && itemsSaved;
 }
 
 Tile* Map::getTile(uint16_t x, uint16_t y, uint8_t z) const

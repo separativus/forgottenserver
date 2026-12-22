@@ -20,6 +20,10 @@ bool caseInsensitiveEqual(std::string_view str1, std::string_view str2);
 // checks that str1 starts with str2 ignoring letter case
 bool caseInsensitiveStartsWith(std::string_view str, std::string_view prefix);
 
+// Characters of a UTF-8 text. A limit on what a player writes counts these: the client sends one byte per character,
+// the engine holds two for an umlaut (NetworkMessage::getString).
+size_t utf8Length(std::string_view str);
+
 using StringVector = std::vector<std::string>;
 using IntegerVector = std::vector<int32_t>;
 

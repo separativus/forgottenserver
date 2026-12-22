@@ -11,6 +11,20 @@
 
 extern Game g_game;
 
+bool IOMapSerialize::saveWithRetries(std::string_view what, const std::function<bool()>& save)
+{
+	constexpr uint32_t maxTries = 3;
+	for (uint32_t tries = 0; tries < maxTries; tries++) {
+		if (save()) {
+			return true;
+		}
+	}
+
+	std::cout << "[Error - House save] SAVE FAILED after " << maxTries << " tries: " << what
+	          << ". The database keeps their previous save." << std::endl;
+	return false;
+}
+
 void IOMapSerialize::loadHouseItems(Map* map)
 {
 	int64_t start = OTSYS_TIME();
@@ -64,7 +78,9 @@ bool IOMapSerialize::saveHouseItems()
 		return false;
 	}
 
-	DBInsert stmt("INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
+	// No check of the foreign key: it needs the houses row, which a failed saveHouseInfo leaves locked or missing, and
+	// would refuse the items of all houses.
+	DBInsert stmt("SET STATEMENT foreign_key_checks = 0 FOR INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
 
 	PropWriteStream stream;
 	for (const auto& it : g_game.map.houses.getHouses()) {
@@ -359,6 +375,12 @@ bool IOMapSerialize::saveHouseInfo()
 }
 
 bool IOMapSerialize::saveHouse(House* house)
+{
+	return saveWithRetries(fmt::format("items of house {:d} ({:s})", house->getId(), house->getName()),
+	                       [house]() { return saveHouseTiles(house); });
+}
+
+bool IOMapSerialize::saveHouseTiles(House* house)
 {
 	Database& db = Database::getInstance();
 

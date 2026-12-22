@@ -423,7 +423,7 @@ void AccessList::parseList(std::string_view list)
 
 		boost::algorithm::trim(line);
 
-		if (line.empty() || line.front() == '#' || line.length() > 100) {
+		if (line.empty() || line.front() == '#' || utf8Length(line) > 100) {
 			continue;
 		}
 
