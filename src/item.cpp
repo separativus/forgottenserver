@@ -1238,7 +1238,12 @@ ItemAttributes::Attribute& ItemAttributes::getAttr(itemAttrTypes type)
 	return attributes.back();
 }
 
-void Item::startDecaying() { g_game.startDecay(this); }
+void Item::startDecaying()
+{
+	if (!staysAsDrawn()) {
+		g_game.startDecay(this);
+	}
+}
 
 template <>
 const std::string& ItemAttributes::CustomAttribute::get<std::string>()

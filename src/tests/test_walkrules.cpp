@@ -2,11 +2,132 @@
 
 #include "../otpch.h"
 
+#include "../condition.h"
+#include "../configmanager.h"
 #include "../creature.h"
+#include "../events.h"
+#include "../game.h"
+#include "../movement.h"
+#include "../player.h"
+#include "../tile.h"
+#include "private_access.h"
 
 #include <boost/test/unit_test.hpp>
 
+extern Events* g_events;
+extern Game g_game;
+extern MoveEvents* g_moveEvents;
+
 namespace walk = tfs::walk;
+
+struct ItemTypes
+{
+	using type = std::vector<ItemType> Items::*;
+	friend type access(ItemTypes);
+};
+template struct PrivateAccess<ItemTypes, &Items::items>;
+
+struct LastStep
+{
+	using type = uint64_t Creature::*;
+	friend type access(LastStep);
+};
+template struct PrivateAccess<LastStep, &Creature::lastStep>;
+
+namespace {
+
+/// A player at speed 220 on ground 150: a step takes 681 ms, by the modern rules 550 ms.
+struct Walker
+{
+	explicit Walker(bool classic)
+	{
+		if (!g_moveEvents) {
+			g_moveEvents = new MoveEvents();
+		}
+		if (!g_events) {
+			g_events = new Events();
+		}
+		ConfigManager::setBoolean(ConfigManager::CLASSIC_WALKING, classic);
+
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(GROUND + 1);
+		types[GROUND].id = GROUND;
+		types[GROUND].group = ITEM_GROUP_GROUND;
+		types[GROUND].speed = 150;
+		for (const Position& pos : {start, east, southEast, upstairs}) {
+			if (!g_game.map.getTile(pos)) {
+				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
+				tile->internalAddThing(new Item(GROUND));
+				g_game.map.setTile(pos, tile);
+			}
+		}
+
+		player.setGroup(&group);
+		player.incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(start, &player, false, true));
+	}
+	~Walker()
+	{
+		g_game.map.getQTNode(player.getPosition().x, player.getPosition().y)->removeCreature(&player);
+		player.getTile()->removeThing(&player, 0);
+		ConfigManager::setBoolean(ConfigManager::CLASSIC_WALKING, true);
+	}
+
+	void step(const Position& pos)
+	{
+		BOOST_REQUIRE(g_game.internalMoveCreature(player, *g_game.map.getTile(pos), FLAG_NOLIMIT) ==
+		              RETURNVALUE_NOERROR);
+		BOOST_REQUIRE(player.getPosition() == pos);
+	}
+	void teleport(const Position& pos, bool pushMove = false)
+	{
+		BOOST_REQUIRE(g_game.internalTeleport(&player, pos, pushMove) == RETURNVALUE_NOERROR);
+		BOOST_REQUIRE(player.getPosition() == pos);
+	}
+	void push(const Position& from, const Position& to, Player& pusher)
+	{
+		g_game.playerMoveCreature(&pusher, &player, from, g_game.map.getTile(to));
+	}
+	void standStill() { player.*access(LastStep{}) = OTSYS_TIME() - 10000; }
+
+	static constexpr uint16_t GROUND = 100;
+	const Position start{100, 100, 7};
+	const Position east{101, 100, 7};
+	const Position southEast{101, 101, 7};
+	const Position upstairs{100, 101, 6};
+	Group group{};
+	Player player{nullptr};
+};
+
+/// Somebody else, who stands south-east of the start.
+struct Pusher
+{
+	explicit Pusher(const Position& pos)
+	{
+		player.setGroup(&group);
+		player.incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(pos, &player, false, true));
+	}
+	~Pusher()
+	{
+		g_game.map.getQTNode(player.getPosition().x, player.getPosition().y)->removeCreature(&player);
+		player.getTile()->removeThing(&player, 0);
+	}
+	Group group{};
+	Player player{nullptr};
+};
+
+struct ClassicWalker : Walker
+{
+	ClassicWalker() : Walker(true) {}
+};
+
+struct ModernWalker : Walker
+{
+	ModernWalker() : Walker(false) {}
+};
+
+} // namespace
 
 BOOST_AUTO_TEST_CASE(test_classic_step_is_ground_speed_over_speed)
 {
@@ -56,4 +177,77 @@ BOOST_AUTO_TEST_CASE(test_modern_base_speed_keeps_rising)
 	BOOST_TEST(walk::getBaseSpeed(rules, 220, 342) == 902);
 	BOOST_TEST(walk::getBaseSpeed(rules, 220, 1000) == 2218);
 	BOOST_TEST(rules.maxSpeed == 1500);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_teleport_after_standing_still_costs_no_time, ClassicWalker)
+{
+	teleport(upstairs); // never walked since the login
+	BOOST_TEST(player.getWalkDelay() == 0);
+	standStill();
+	teleport(start);
+	BOOST_TEST(player.getWalkDelay() <= 0);
+	teleport(east, true); // a script that wants it to look like a step
+	BOOST_TEST(player.getWalkDelay() <= 0);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_step_still_counts_after_a_teleport, ClassicWalker)
+{
+	step(east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	teleport(upstairs);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	BOOST_TEST(player.getWalkDelay() <= 681);
+
+	teleport(start);
+	step(southEast); // diagonal: two steps
+	teleport(upstairs);
+	BOOST_TEST(player.getWalkDelay() > 1300);
+	BOOST_TEST(player.getWalkDelay() <= 1362);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_teleport_holds_the_next_step, ModernWalker)
+{
+	standStill();
+	teleport(upstairs);
+	BOOST_TEST(player.getWalkDelay() > 450);
+	BOOST_TEST(player.getWalkDelay() <= 550);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_costs_the_pushed_no_time, ClassicWalker)
+{
+	Pusher other{southEast};
+	standStill();
+	push(start, east, other.player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() <= 0);
+	push(east, start, other.player); // and again at once
+	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_step_cannot_be_pushed_away, ClassicWalker)
+{
+	Pusher other{southEast};
+	step(east);
+	push(east, start, other.player); // not pushable before the step is over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_moves_himself_by_mouse_makes_a_step, ClassicWalker)
+{
+	standStill();
+	push(start, east, player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_holds_the_next_step, ModernWalker)
+{
+	Pusher other{southEast};
+	standStill();
+	push(start, east, other.player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 450);
+	push(east, start, other.player);
+	BOOST_TEST(player.getPosition() == east);
 }

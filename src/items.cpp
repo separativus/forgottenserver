@@ -178,6 +178,7 @@ const std::unordered_map<std::string, ItemParseAttributes_t> ItemParseAttributes
     {"suppresscurse", ITEM_PARSE_SUPPRESSCURSE},
     {"field", ITEM_PARSE_FIELD},
     {"replaceable", ITEM_PARSE_REPLACEABLE},
+    {"mapdecay", ITEM_PARSE_MAPDECAY},
     {"partnerdirection", ITEM_PARSE_PARTNERDIRECTION},
     {"leveldoor", ITEM_PARSE_LEVELDOOR},
     {"maletransformto", ITEM_PARSE_MALETRANSFORMTO},
@@ -1738,6 +1739,11 @@ void Items::parseItemNode(const pugi::xml_node& itemNode, uint16_t id)
 
 				case ITEM_PARSE_REPLACEABLE: {
 					it.replaceable = valueAttribute.as_bool();
+					break;
+				}
+
+				case ITEM_PARSE_MAPDECAY: {
+					it.mapDecay = valueAttribute.as_bool();
 					break;
 				}
 

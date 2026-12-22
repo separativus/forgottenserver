@@ -887,6 +887,12 @@ public:
 
 	bool isLoadedFromMap() const { return loadedFromMap; }
 	void setLoadedFromMap(bool value) { loadedFromMap = value; }
+	// An item of the map does not decay by itself, not even when it is moved: the old server only let decay what a
+	// thrown field, a kill or a script had made (tf.com.pl game.cpp:421, 456, 767, 836; actions.cpp:1833) and let a
+	// worn ring run down (player.cpp:3207, here MoveEvent::EquipItem). Two kinds do, or the game would stop: a ground
+	// (water gets its fish back, a hole closes) and the types with "mapdecay" in items.xml (a trap, a bush).
+	// Game::startDecay itself starts any item.
+	bool staysAsDrawn() const { return loadedFromMap && !items[id].isGroundTile() && !items[id].mapDecay; }
 	bool isCleanable() const
 	{
 		return !loadedFromMap && canRemove() && isPickupable() && !hasAttribute(ITEM_ATTRIBUTE_UNIQUEID) &&

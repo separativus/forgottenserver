@@ -1,6 +1,7 @@
 set(tests_SRC
     ${CMAKE_CURRENT_LIST_DIR}/test_base64.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_combat.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_dbtransaction.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_fieldburn.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_generate_token.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_guild.cpp

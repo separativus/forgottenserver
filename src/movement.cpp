@@ -695,6 +695,7 @@ ReturnValue MoveEvent::EquipItem(MoveEvent* moveEvent, Player* player, Item* ite
 		g_game.startDecay(newItem);
 	} else {
 		player->setItemAbility(slot, true);
+		g_game.startDecay(item); // one from the map lay there without decaying (Item::staysAsDrawn)
 	}
 
 	if (!it.abilities) {

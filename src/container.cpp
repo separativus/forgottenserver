@@ -123,6 +123,7 @@ bool Container::unserializeItemNode(OTB::Loader& loader, const OTB::Node& node, 
 			return false;
 		}
 
+		item->setLoadedFromMap(true);
 		addItem(item);
 		updateItemWeight(item->getWeight());
 	}

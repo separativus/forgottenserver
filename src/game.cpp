@@ -438,7 +438,7 @@ Player* Game::getPlayerByGUID(const uint32_t& guid)
 ReturnValue Game::getPlayerByNameWildcard(const std::string& s, Player*& player)
 {
 	size_t strlen = s.length();
-	if (strlen == 0 || strlen > PLAYER_NAME_LENGTH) {
+	if (strlen == 0 || utf8Length(s) > PLAYER_NAME_LENGTH) {
 		return RETURNVALUE_PLAYERWITHTHISNAMEISNOTONLINE;
 	}
 
@@ -745,7 +745,14 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 		return;
 	}
 
+	const uint64_t lastStep = movingCreature->lastStep;
+	const uint32_t lastStepCost = movingCreature->lastStepCost;
 	ReturnValue ret = internalMoveCreature(*movingCreature, *toTile);
+	// who moves himself by mouse makes a step
+	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
+		movingCreature->lastStep = lastStep;
+		movingCreature->lastStepCost = lastStepCost;
+	}
 	if (ret != RETURNVALUE_NOERROR) {
 		player->sendCancelMessage(ret);
 	}
@@ -1283,7 +1290,7 @@ ReturnValue Game::internalMoveItem(Cylinder* fromCylinder, Cylinder* toCylinder,
 		return retMaxCount;
 	}
 
-	if (moveItem && moveItem->getDuration() > 0) {
+	if (moveItem && moveItem->getDuration() > 0 && !moveItem->staysAsDrawn()) {
 		if (moveItem->getDecaying() != DECAYING_TRUE) {
 			moveItem->incrementReferenceCounter();
 			moveItem->setDecaying(DECAYING_TRUE);
@@ -1786,7 +1793,13 @@ ReturnValue Game::internalTeleport(Thing* thing, const Position& newPos, bool pu
 			return ret;
 		}
 
+		const uint64_t lastStep = creature->lastStep;
+		const uint32_t lastStepCost = creature->lastStepCost;
 		map.moveCreature(*creature, *toTile, !pushMove);
+		if (!tfs::walk::getRules().otherMovesHold) {
+			creature->lastStep = lastStep;
+			creature->lastStepCost = lastStepCost;
+		}
 		return RETURNVALUE_NOERROR;
 	} else if (Item* item = thing->getItem()) {
 		return internalMoveItem(item->getParent(), toTile, INDEX_WHEREEVER, item, item->getItemCount(), nullptr, flags);
@@ -3180,7 +3193,7 @@ void Game::playerSetFightModes(uint32_t playerId, fightMode_t fightMode, bool ch
 
 void Game::playerRequestAddVip(uint32_t playerId, const std::string& name)
 {
-	if (name.length() > PLAYER_NAME_LENGTH) {
+	if (utf8Length(name) > PLAYER_NAME_LENGTH) {
 		return;
 	}
 
