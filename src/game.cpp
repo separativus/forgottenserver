@@ -3956,6 +3956,11 @@ bool Game::combatChangeHealth(Creature* attacker, Creature* target, CombatDamage
 			return false;
 		}
 
+		if (attackerPlayer) {
+			// without a text, as on the old server (tf.com.pl game.cpp:294: offensive only)
+			damage.primary.value += attackerPlayer->getBlessingBonus(damage.origin, damage.primary.value);
+		}
+
 		if (damage.origin != ORIGIN_NONE) {
 			const auto& events = target->getCreatureEvents(CREATURE_EVENT_HEALTHCHANGE);
 			if (!events.empty()) {
@@ -4074,7 +4079,7 @@ bool Game::combatChangeHealth(Creature* attacker, Creature* target, CombatDamage
 		message.position = targetPos;
 
 		if (attackerPlayer) {
-			if (int32_t bonus = attackerPlayer->getBlessingDamageBonus(damage.origin, healthChange)) {
+			if (int32_t bonus = attackerPlayer->getBlessingBonus(damage.origin, healthChange)) {
 				message.type = MESSAGE_EVENT_DEFAULT;
 				message.text = fmt::format("The Gods added to your attack {:d} hitpoints.", bonus);
 				attackerPlayer->sendCombatMessage(message);

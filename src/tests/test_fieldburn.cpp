@@ -4,9 +4,11 @@
 
 #include "../combat.h"
 #include "../condition.h"
+#include "../creatureevent.h"
 #include "../events.h"
 #include "../game.h"
 #include "../groups.h"
+#include "../luascript.h"
 #include "../monster.h"
 #include "../monsters.h"
 #include "../player.h"
@@ -15,8 +17,10 @@
 
 #include <boost/test/unit_test.hpp>
 
+extern CreatureEvents* g_creatureEvents;
 extern Events* g_events;
 extern Game g_game;
+extern LuaEnvironment g_luaEnvironment;
 
 struct ItemTypes
 {
@@ -176,4 +180,31 @@ BOOST_FIXTURE_TEST_CASE(test_a_monster_keeps_chasing_through_the_next_field, Fir
 	BOOST_TEST(monster->isIgnoringFieldDamage());
 	BOOST_TEST(!(monster->*access(IsIdle{})));
 	BOOST_TEST(monster->getDamageRatio(&player) == 1.);
+}
+
+// The hit of a step runs onHealthChange, and a script may take the burn away there: the burn must not be touched after
+// its hit (seen by the sanitizer build only).
+BOOST_FIXTURE_TEST_CASE(test_a_script_may_end_the_burn_during_the_hit_of_a_step, Fire)
+{
+	g_luaEnvironment.initState();
+	LuaScriptInterface scripts("test");
+	scripts.initState();
+	g_creatureEvents = new CreatureEvents();
+	auto event = new CreatureEvent(&scripts);
+	event->setName("Extinguish");
+	event->setEventType(CREATURE_EVENT_HEALTHCHANGE);
+	BOOST_TEST_REQUIRE(luaL_dostring(scripts.getLuaState(), R"(
+		return function(creature, attacker, damage, damageType, secondary, secondaryType, origin)
+			creature:removeCondition(CONDITION_FIRE)
+			return damage, damageType, secondary, secondaryType
+		end
+	)") == 0);
+	BOOST_TEST_REQUIRE(event->loadCallback());
+	event->setLoaded(true);
+	g_creatureEvents->registerLuaEvent(event);
+
+	lostByStep(player, lay(player));
+	BOOST_TEST_REQUIRE(player.registerCreatureEvent("Extinguish"));
+	BOOST_TEST(lostByStep(player, lay(player)) == 20);
+	BOOST_TEST(!player.getCondition(CONDITION_FIRE));
 }

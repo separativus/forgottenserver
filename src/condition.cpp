@@ -1385,7 +1385,13 @@ void ConditionDamage::addCondition(Creature* creature, const Condition* conditio
 void ConditionDamage::restart(Creature* creature, const ConditionDamage& condition)
 {
 	*this = condition;
-	startCondition(creature);
+	Condition::startCondition(creature);
+	init();
+
+	// The hit comes last: it can run a script that removes this condition.
+	if (!delayed) {
+		doDamage(creature, initDamage);
+	}
 }
 
 int32_t ConditionDamage::getTotalDamage() const

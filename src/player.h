@@ -198,7 +198,7 @@ public:
 	void addBlessing(uint8_t blessing) { blessings.set(blessing); }
 	void removeBlessing(uint8_t blessing) { blessings.reset(blessing); }
 	bool hasBlessing(uint8_t blessing) const { return blessings.test(blessing); }
-	int32_t getBlessingDamageBonus(CombatOrigin origin, int32_t damage) const;
+	int32_t getBlessingBonus(CombatOrigin origin, int32_t value) const;
 
 	bool isOffline() const { return (getID() == 0); }
 	void disconnect()

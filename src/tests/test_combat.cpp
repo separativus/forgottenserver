@@ -213,3 +213,33 @@ BOOST_FIXTURE_TEST_CASE(test_two_blessings_raise_the_damage_of_a_spell_but_not_o
 	combat.setOrigin(ORIGIN_MELEE);
 	BOOST_TEST(cast(&caster)[0] == 1000);
 }
+
+BOOST_FIXTURE_TEST_CASE(test_two_blessings_raise_the_healing_of_a_spell_but_no_other_healing, AreaSpell)
+{
+	combat.setPlayerCombatValues(COMBAT_FORMULA_DAMAGE, 1000, 0, 1000, 0);
+	combat.setParam(COMBAT_PARAM_TYPE, COMBAT_HEALING);
+	combat.setParam(COMBAT_PARAM_AGGRESSIVE, 0);
+	for (Monster* target : targets) {
+		target->changeHealth(-HEALTH / 2);
+	}
+
+	caster.addBlessing(0);
+	BOOST_TEST(cast(&caster)[0] == -1000);
+	caster.addBlessing(1);
+	BOOST_TEST(cast(&caster)[0] == -1090);
+	BOOST_TEST(cast(nullptr)[0] == -1000);
+
+	// a potion or a script (Creature.addHealth) has no caster and is no spell
+	for (Creature* healer : std::initializer_list<Creature*>{nullptr, &caster}) {
+		CombatDamage potion;
+		potion.primary.type = COMBAT_HEALING;
+		potion.primary.value = 1000;
+		int32_t before = targets[0]->getHealth();
+		g_game.combatChangeHealth(healer, targets[0], potion);
+		BOOST_TEST(targets[0]->getHealth() - before == 1000);
+	}
+
+	// a damage spell with its sign turned round still hurts
+	combat.setParam(COMBAT_PARAM_TYPE, COMBAT_FIREDAMAGE);
+	BOOST_TEST(cast(&caster)[0] == 1090);
+}
