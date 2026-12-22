@@ -14,7 +14,7 @@ concurrency:
 # ---------------------------------------------------------------------------
 # The 7.60 branch is the engine that separativus/tibiafun-tfs-migration ships,
 # so CI compiles it the way that repository's Dockerfiles/server does — debian
-# bookworm, LuaJIT. The inherited upstream workflows were removed from this
+# trixie, LuaJIT. The inherited upstream workflows were removed from this
 # branch.
 #
 # Jobs run on the self-hosted pool on the migration host (label `tfs`, 2
@@ -26,11 +26,11 @@ concurrency:
 # ---------------------------------------------------------------------------
 
 env:
-  BUILDER_IMAGE: tfs-bookworm-build
+  BUILDER_IMAGE: tfs-trixie-build
 
 jobs:
   build:
-    name: Build (bookworm / LuaJIT)
+    name: Build (trixie / LuaJIT)
     runs-on: [self-hosted, tfs]
     timeout-minutes: 60
     steps:
