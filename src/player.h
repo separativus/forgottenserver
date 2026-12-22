@@ -1101,6 +1101,7 @@ private:
 	Position lastWalkthroughPosition;
 
 	time_t lastLoginSaved = 0;
+	time_t onlineTimeSaved = 0; // until when `onlinetime` in the database counts
 	time_t lastLogout = 0;
 	time_t premiumEndsAt = 0;
 

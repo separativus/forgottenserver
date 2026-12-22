@@ -575,9 +575,10 @@ void Combat::combatTileEffects(const SpectatorVec& spectators, Creature* caster,
 						itemId = ITEM_POISONFIELD_NOPVP;
 					} else if (itemId == ITEM_ENERGYFIELD_PVP) {
 						itemId = ITEM_ENERGYFIELD_NOPVP;
-					} else if (itemId == ITEM_MAGICWALL) {
+					} else if (itemId == ITEM_MAGICWALL && Item::items[ITEM_MAGICWALL_NOPVP].id != 0) {
+						// the 7.6 item set has neither this one nor the wild growth below: the normal ones stay
 						itemId = ITEM_MAGICWALL_NOPVP;
-					} else if (itemId == ITEM_WILDGROWTH) {
+					} else if (itemId == ITEM_WILDGROWTH && Item::items[ITEM_WILDGROWTH_NOPVP].id != 0) {
 						itemId = ITEM_WILDGROWTH_NOPVP;
 					}
 				} else if (itemId == ITEM_FIREFIELD_PVP_FULL || itemId == ITEM_POISONFIELD_PVP ||
@@ -588,7 +589,7 @@ void Combat::combatTileEffects(const SpectatorVec& spectators, Creature* caster,
 		}
 
 		Item* item = Item::CreateItem(itemId);
-		if (caster) {
+		if (caster && item) {
 			item->setOwner(caster->getID());
 		}
 
