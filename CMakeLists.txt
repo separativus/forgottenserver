@@ -3,27 +3,10 @@ cmake_minimum_required(VERSION 3.19)
 set(CMAKE_DISABLE_SOURCE_CHANGES ON)
 set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
 
-# Ensure to pick up the default triplet from the environment if any. This helps
-# driving the vcpkg triplet in the same way either when starting vcpkg directly,
-# or when letting CMake start vcpkg at configure/generate time.
-# Note: this logic must happen before PROJECT command.
-if (DEFINED ENV{VCPKG_DEFAULT_TRIPLET} AND NOT DEFINED VCPKG_TARGET_TRIPLET)
-    set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "The vcpkg triplet")
-endif()
-
 set(BOOST_REQUIRED_VERSION 1.71.0)
 
 option(BUILD_TESTING "Build unit tests" OFF)
-if (BUILD_TESTING)
-    list(APPEND VCPKG_MANIFEST_FEATURES "unit-tests")
-endif()
-
 option(USE_LUAJIT "Use LuaJIT" OFF)
-if (USE_LUAJIT)
-    list(APPEND VCPKG_MANIFEST_FEATURES "luajit")
-else()
-    list(APPEND VCPKG_MANIFEST_FEATURES "lua")
-endif()
 
 project(tfs CXX)
 
