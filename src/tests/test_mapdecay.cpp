@@ -11,6 +11,7 @@
 #include "../monster.h"
 #include "../monsters.h"
 #include "../movement.h"
+#include "../player.h"
 #include "../tile.h"
 #include "private_access.h"
 
@@ -180,6 +181,19 @@ BOOST_FIXTURE_TEST_CASE(test_a_corpse_of_the_map_stays_when_it_is_moved, World)
 	BOOST_REQUIRE(g_game.internalMoveItem(tile(), other, INDEX_WHEREEVER, drawn, 1, nullptr) == RETURNVALUE_NOERROR);
 	BOOST_REQUIRE(other->getTopDownItem() == drawn);
 	BOOST_TEST(drawn->getDecaying() == DECAYING_FALSE);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_a_worn_ring_of_the_map_runs_down, World)
+{
+	Item* drawn = load(CORPSE, true); // like a ring on the map in its worn form: it has a duration and no "mapdecay"
+	Group group{};
+	Player player{nullptr};
+	player.setGroup(&group);
+	MoveEvent equip{nullptr};
+	BOOST_REQUIRE(MoveEvent::EquipItem(&equip, &player, drawn, CONST_SLOT_RING, true) == RETURNVALUE_NOERROR);
+	BOOST_TEST(drawn->getDecaying() == DECAYING_FALSE);
+	BOOST_REQUIRE(MoveEvent::EquipItem(&equip, &player, drawn, CONST_SLOT_RING, false) == RETURNVALUE_NOERROR);
+	BOOST_TEST(drawn->getDecaying() == DECAYING_TRUE);
 }
 
 BOOST_FIXTURE_TEST_CASE(test_a_script_can_start_the_decay_of_an_item_of_the_map, World)
