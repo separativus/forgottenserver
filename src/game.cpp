@@ -745,7 +745,14 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 		return;
 	}
 
+	const uint64_t lastStep = movingCreature->lastStep;
+	const uint32_t lastStepCost = movingCreature->lastStepCost;
 	ReturnValue ret = internalMoveCreature(*movingCreature, *toTile);
+	// who moves himself by mouse makes a step
+	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
+		movingCreature->lastStep = lastStep;
+		movingCreature->lastStepCost = lastStepCost;
+	}
 	if (ret != RETURNVALUE_NOERROR) {
 		player->sendCancelMessage(ret);
 	}
@@ -1789,7 +1796,7 @@ ReturnValue Game::internalTeleport(Thing* thing, const Position& newPos, bool pu
 		const uint64_t lastStep = creature->lastStep;
 		const uint32_t lastStepCost = creature->lastStepCost;
 		map.moveCreature(*creature, *toTile, !pushMove);
-		if (!tfs::walk::getRules().teleportHolds) {
+		if (!tfs::walk::getRules().otherMovesHold) {
 			creature->lastStep = lastStep;
 			creature->lastStepCost = lastStepCost;
 		}

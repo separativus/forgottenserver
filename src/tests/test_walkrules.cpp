@@ -5,6 +5,7 @@
 #include "../condition.h"
 #include "../configmanager.h"
 #include "../creature.h"
+#include "../events.h"
 #include "../game.h"
 #include "../movement.h"
 #include "../player.h"
@@ -13,6 +14,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+extern Events* g_events;
 extern Game g_game;
 extern MoveEvents* g_moveEvents;
 
@@ -42,6 +44,9 @@ struct Walker
 		if (!g_moveEvents) {
 			g_moveEvents = new MoveEvents();
 		}
+		if (!g_events) {
+			g_events = new Events();
+		}
 		ConfigManager::setBoolean(ConfigManager::CLASSIC_WALKING, classic);
 
 		auto& types = Item::items.*access(ItemTypes{});
@@ -57,6 +62,7 @@ struct Walker
 			}
 		}
 
+		player.setGroup(&group);
 		player.incrementReferenceCounter();
 		BOOST_REQUIRE(g_game.map.placeCreature(start, &player, false, true));
 	}
@@ -78,6 +84,10 @@ struct Walker
 		BOOST_REQUIRE(g_game.internalTeleport(&player, pos, pushMove) == RETURNVALUE_NOERROR);
 		BOOST_REQUIRE(player.getPosition() == pos);
 	}
+	void push(const Position& from, const Position& to, Player& pusher)
+	{
+		g_game.playerMoveCreature(&pusher, &player, from, g_game.map.getTile(to));
+	}
 	void standStill() { player.*access(LastStep{}) = OTSYS_TIME() - 10000; }
 
 	static constexpr uint16_t GROUND = 100;
@@ -85,6 +95,25 @@ struct Walker
 	const Position east{101, 100, 7};
 	const Position southEast{101, 101, 7};
 	const Position upstairs{100, 101, 6};
+	Group group{};
+	Player player{nullptr};
+};
+
+/// Somebody else, who stands south-east of the start.
+struct Pusher
+{
+	explicit Pusher(const Position& pos)
+	{
+		player.setGroup(&group);
+		player.incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(pos, &player, false, true));
+	}
+	~Pusher()
+	{
+		g_game.map.getQTNode(player.getPosition().x, player.getPosition().y)->removeCreature(&player);
+		player.getTile()->removeThing(&player, 0);
+	}
+	Group group{};
 	Player player{nullptr};
 };
 
@@ -182,4 +211,43 @@ BOOST_FIXTURE_TEST_CASE(test_modern_teleport_holds_the_next_step, ModernWalker)
 	teleport(upstairs);
 	BOOST_TEST(player.getWalkDelay() > 450);
 	BOOST_TEST(player.getWalkDelay() <= 550);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_costs_the_pushed_no_time, ClassicWalker)
+{
+	Pusher other{southEast};
+	standStill();
+	push(start, east, other.player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() <= 0);
+	push(east, start, other.player); // and again at once
+	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_step_cannot_be_pushed_away, ClassicWalker)
+{
+	Pusher other{southEast};
+	step(east);
+	push(east, start, other.player); // not pushable before the step is over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_moves_himself_by_mouse_makes_a_step, ClassicWalker)
+{
+	standStill();
+	push(start, east, player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_holds_the_next_step, ModernWalker)
+{
+	Pusher other{southEast};
+	standStill();
+	push(start, east, other.player);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 450);
+	push(east, start, other.player);
+	BOOST_TEST(player.getPosition() == east);
 }

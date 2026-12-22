@@ -32,7 +32,8 @@ namespace {
 // Player::getSpeed (player.h:368-371). A step never held back item use, and a
 // change of speed took effect at once (Game::changeSpeed, game.cpp:5203). Only a
 // step set lastmove (protocol.cpp:67, game.cpp:4851), Game::teleport
-// (game.cpp:3737) did not: ladders, ropes and scripts cost no time.
+// (game.cpp:3737) and a push (Game::thingMove, protocol76.cpp:1495) did not:
+// ladders, ropes, scripts and being pushed cost no time.
 constexpr Rules classicRules{true, 2, 900, 1000, false, false};
 constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true};
 
