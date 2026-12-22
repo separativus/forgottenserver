@@ -3488,13 +3488,18 @@ bool Game::playerSpeakTo(Player* player, SpeakClasses type, const std::string& r
 
 	// TibiaFun: open the receiver's private chat window first and deliver the
 	// text shortly after — a message arriving in the same frame the window is
-	// created in lands in the Default console instead of the window.
-	toPlayer->sendOpenPrivateChannel(player->getName());
+	// created in lands in the Default console instead of the window. Messages
+	// that open nothing wait as well, so none overtakes the one before it.
+	const bool delayed = toPlayer->openMessageWindow(player->getName());
 	toPlayer->onCreatureSay(player, type, text);
-	g_scheduler.addEvent(createSchedulerTask(
-	    150, [this, senderId = player->getID(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
-		    deliverPrivateMessage(senderId, receiverId, type, text);
-	    }));
+	if (delayed) {
+		g_scheduler.addEvent(createSchedulerTask(
+		    150, [this, senderId = player->getID(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
+			    deliverPrivateMessage(senderId, receiverId, type, text);
+		    }));
+	} else {
+		toPlayer->sendPrivateMessage(player, type, text);
+	}
 
 	if (toPlayer->isInGhostMode() && !player->canSeeGhostMode(toPlayer)) {
 		player->sendTextMessage(MESSAGE_STATUS_SMALL, "A player with this name is not online.");

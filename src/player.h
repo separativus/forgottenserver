@@ -924,6 +924,7 @@ public:
 			client->sendOpenPrivateChannel(receiver);
 		}
 	}
+	bool openMessageWindow(const std::string& sender) { return client && client->openMessageWindow(sender); }
 	void sendOutfitWindow()
 	{
 		if (client) {

@@ -90,6 +90,25 @@ NpcType* getNpcType(std::string name)
 }
 
 NpcScriptInterface* getScriptInterface() { return getScriptInterfaceShared().get(); }
+
+// Whether an npc within talking distance is in a conversation with player. The
+// npc library keeps that in TibiaFun_npcTalk (player id -> npc id; written by
+// the migration toolkit, converters/patches.py). Npc::focusCreature is no
+// substitute: it names only the first of the players an npc is talking to.
+bool isTalkingTo(const Player* player)
+{
+	lua_State* L = getScriptInterface()->getLuaState();
+	const Npc* npc = nullptr;
+
+	lua_getglobal(L, "TibiaFun_npcTalk");
+	if (lua_istable(L, -1)) {
+		lua_rawgeti(L, -1, player->getID());
+		npc = g_game.getNpcByID(tfs::lua::getNumber<uint32_t>(L, -1));
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+	return npc && npc->canSee(player->getPosition());
+}
 } // namespace Npcs
 
 Npc* Npc::createNpc(const std::string& name)

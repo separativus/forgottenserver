@@ -1427,6 +1427,28 @@ void ProtocolGame::sendOpenPrivateChannel(const std::string& receiver)
 	msg.addByte(0xAD);
 	msg.addString(receiver);
 	writeToOutputBuffer(msg);
+	privateWindows.insert(receiver);
+}
+
+// Prepares the client for a private message from sender; true when the text
+// has to follow later (Game::playerSpeakTo). The one place for the 7.x rule,
+// issue #158: that client moves the focus to every window the server opens, so
+// anyone could write a player out of an npc talk. Only a sender's first message
+// opens the window, and a player who is talking to an npc gets the npc tab
+// selected again right behind it (0xAC for an open channel only selects it).
+bool ProtocolGame::openMessageWindow(const std::string& sender)
+{
+	if (version > 772) {
+		return false;
+	}
+
+	if (!privateWindows.contains(sender)) {
+		sendOpenPrivateChannel(sender);
+		if (player->hasNpcChannel() && Npcs::isTalkingTo(player)) {
+			sendChannel(CHANNEL_NPC, NPC_CHANNEL_NAME, nullptr, nullptr);
+		}
+	}
+	return true;
 }
 
 void ProtocolGame::sendChannelEvent(uint16_t, const std::string&, ChannelEvent_t)
