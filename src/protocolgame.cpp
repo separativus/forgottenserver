@@ -122,11 +122,7 @@ constexpr uint8_t basisPointsToPercent(uint16_t basisPoints)
 // (ProtocolGame::wideStats).
 uint32_t statsWireFactor(int64_t maximum)
 {
-	uint32_t factor = 1;
-	while (maximum / factor > std::numeric_limits<uint16_t>::max()) {
-		factor *= 10;
-	}
-	return factor;
+	return tfs::statswire::factor(std::max<int64_t>(0, maximum), tfs::statswire::POOL_LIMIT);
 }
 
 uint16_t toStatsWire(int64_t value, uint32_t factor)
@@ -1531,9 +1527,85 @@ void ProtocolGame::sendReLoginWindow(uint8_t)
 
 void ProtocolGame::sendStats()
 {
+	offerWideStats();
+
 	NetworkMessage msg;
 	AddPlayerStats(msg);
 	writeToOutputBuffer(msg);
+
+	noticeExperienceFactor();
+}
+
+void ProtocolGame::offerWideStats()
+{
+	// The 7.x stats packet has 16 bits for hit points and mana and 31 for the
+	// experience, which this server outgrows (a mage passes 65535 mana around
+	// level 1094, every character passes 2147483647 experience at level 507).
+	// OTClient and OTClientV8 read both pairs as u32 once GameDoubleHealth is
+	// on and the experience as u64 once GameDoubleExperience is, and both
+	// features can be switched on from here; the original client cannot and
+	// keeps the scaled values (see AddPlayerStats). Ahead of the first stats
+	// packet that needs it, at login or later. At login that is after the map
+	// description on purpose: any opcode above 50 starts the game client-side,
+	// and by then it has already started.
+	//
+	// Only for a character that actually outgrew the field, and that is not
+	// tidiness: opcode 0x43 exists in the maintained OTClient forks (mehah,
+	// OTClientV8), while the original edubart client answers an opcode it does
+	// not know by dropping the rest of the message. Tying the packet to the
+	// need keeps every session that the 7.x fields still serve exactly as it is
+	// today, and confines the risk to the players whose display is already
+	// broken — for whom the recommended clients get it right (client/README.md).
+	if (player->getOperatingSystem() < CLIENTOS_OTCLIENT_LINUX) {
+		return;
+	}
+
+	const bool offerHealth =
+	    !wideStats && (statsWireFactor(player->getMaxMana()) > 1 || statsWireFactor(player->getMaxHealth()) > 1);
+	const bool offerExperience = !wideExperience && player->getExperience() > tfs::statswire::EXPERIENCE_LIMIT;
+	if (!offerHealth && !offerExperience) {
+		return;
+	}
+
+	NetworkMessage msg;
+	msg.addByte(0x43); // GameServerFeatures
+	msg.add<uint16_t>(offerHealth + offerExperience);
+	if (offerHealth) {
+		msg.addByte(28); // GameDoubleHealth: u32 health and mana
+		msg.addByte(0x01);
+		wideStats = true;
+	}
+	if (offerExperience) {
+		msg.addByte(7); // GameDoubleExperience: u64 experience
+		msg.addByte(0x01);
+		wideExperience = true;
+	}
+	writeToOutputBuffer(msg);
+}
+
+void ProtocolGame::noticeExperienceFactor()
+{
+	// The number on the original client drops to a tenth the moment the
+	// experience outgrows its field, so say what to multiply it by: at login,
+	// when the limit is crossed and when a death leads back below it. Only this
+	// place sees all three. (Health and mana are explained at login by the
+	// datapack, converters/parity.py STATS_NOTICE_LUA.)
+	const uint64_t experience = player->getExperience();
+	const uint64_t factor =
+	    wideExperience ? 1 : tfs::statswire::factor(experience, tfs::statswire::EXPERIENCE_LIMIT);
+	if (factor == shownExperienceFactor) {
+		return;
+	}
+
+	shownExperienceFactor = factor;
+	if (factor == 1) {
+		sendTextMessage(TextMessage(MESSAGE_EVENT_ADVANCE, "Your experience is shown in full again."));
+		return;
+	}
+	sendTextMessage(TextMessage(
+	    MESSAGE_EVENT_ADVANCE,
+	    fmt::format("Your client cannot count past {:d}, so your experience of {:d} is shown as {:d} (multiply by {:d}).",
+	                tfs::statswire::EXPERIENCE_LIMIT, experience, experience / factor, factor)));
 }
 
 void ProtocolGame::sendExperienceTracker(int64_t, int64_t)
@@ -2259,35 +2331,6 @@ void ProtocolGame::sendAddCreature(const Creature* creature, const Position& pos
 
 	sendMapDescription(pos);
 
-	// The 7.x stats packet has 16 bits for hit points and mana, which this
-	// server outgrows (a mage passes 65535 mana around level 1094). OTClient
-	// and OTClientV8 read both pairs as u32 once GameDoubleHealth is on, and
-	// the feature can be switched on from here; the original client cannot and
-	// keeps the scaled u16 pairs (see AddPlayerStats). Sent after the map
-	// description on purpose: any opcode above 50 starts the game client-side,
-	// and by now it has already started.
-	//
-	// Only for a character that actually outgrew the field, and that is not
-	// tidiness: opcode 0x43 exists in the maintained OTClient forks (mehah,
-	// OTClientV8), while the original edubart client answers an opcode it does
-	// not know by dropping the rest of the message. Tying the packet to the
-	// need keeps every session that the u16 pairs still serve exactly as it is
-	// today, and confines the risk to the players whose display is already
-	// broken — for whom the recommended clients get it right (client/README.md).
-	// A character that grows past the limit mid-session keeps the scaled pairs
-	// until it logs in again.
-	if (player->getOperatingSystem() >= CLIENTOS_OTCLIENT_LINUX &&
-	    (player->getMaxMana() > std::numeric_limits<uint16_t>::max() ||
-	     player->getMaxHealth() > std::numeric_limits<uint16_t>::max())) {
-		NetworkMessage features;
-		features.addByte(0x43); // GameServerFeatures
-		features.add<uint16_t>(1);
-		features.addByte(28); // GameDoubleHealth: u32 health and mana
-		features.addByte(0x01);
-		writeToOutputBuffer(features);
-		wideStats = true;
-	}
-
 	// send login effect
 	if (magicEffect != CONST_ME_NONE) {
 		sendMagicEffect(pos, magicEffect);
@@ -2627,9 +2670,10 @@ void ProtocolGame::AddCreature(NetworkMessage& msg, const Creature* creature, bo
 
 void ProtocolGame::AddPlayerStats(NetworkMessage& msg)
 {
-	// 7.x stats: u16 hp/maxhp, u16 cap, u32 exp (capped), u16 level + %,
+	// 7.x stats: u16 hp/maxhp, u16 cap, u32 exp (scaled), u16 level + %,
 	// u16 mana/maxmana, u8 maglevel + %, u8 soul. A client that took
-	// GameDoubleHealth reads the two pairs as u32 instead (wideStats).
+	// GameDoubleHealth reads the two pairs as u32 instead (wideStats), one that
+	// took GameDoubleExperience the experience as u64 (wideExperience).
 	msg.addByte(0xA0);
 
 	if (wideStats) {
@@ -2642,14 +2686,19 @@ void ProtocolGame::AddPlayerStats(NetworkMessage& msg)
 	}
 
 	// capacity is sent in whole ounces and has no wider field to fall back on,
-	// so it saturates like the experience below rather than wrapping
+	// so it saturates rather than wrapping
 	msg.add<uint16_t>(player->hasFlag(PlayerFlag_HasInfiniteCapacity)
 	                      ? 10000
 	                      : std::min<uint32_t>(player->getFreeCapacity() / 100,
 	                                           std::numeric_limits<uint16_t>::max()));
 
-	// the 7.6 client debugs if the value is higher than 0x7FFFFFFF
-	msg.add<uint32_t>(std::min<uint64_t>(player->getExperience(), 0x7FFFFFFF));
+	const uint64_t experience = player->getExperience();
+	if (wideExperience) {
+		msg.add<uint64_t>(experience);
+	} else {
+		// the 7.6 client debugs if the value is higher than 0x7FFFFFFF
+		msg.add<uint32_t>(experience / tfs::statswire::factor(experience, tfs::statswire::EXPERIENCE_LIMIT));
+	}
 
 	msg.add<uint16_t>(player->getLevel());
 	msg.addByte(player->getLevelPercent());
@@ -2663,6 +2712,8 @@ void ProtocolGame::AddPlayerStats(NetworkMessage& msg)
 		msg.add<uint16_t>(toStatsWire(player->getMaxMana(), factor));
 	}
 
+	// one byte and no wider field in this packet: a magic level above 255 reads
+	// 255 (accepted, tibiafun-tfs-migration#169; the best character has 189)
 	msg.addByte(std::min<uint32_t>(player->getMagicLevel(), std::numeric_limits<uint8_t>::max()));
 	msg.addByte(basisPointsToPercent(player->getMagicLevelPercent()));
 

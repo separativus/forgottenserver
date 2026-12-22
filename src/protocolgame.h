@@ -48,6 +48,29 @@ struct ColoredText
 	{}
 };
 
+// The numeric limits of the 7.x stats packet (0xA0) and the scaling that gets
+// a bigger number through them; the one place for both. A client that took the
+// matching feature is sent the untouched value instead
+// (ProtocolGame::offerWideStats).
+namespace tfs::statswire {
+
+// hit points and mana are u16 pairs
+inline constexpr uint64_t POOL_LIMIT = std::numeric_limits<uint16_t>::max();
+// experience is a u32, but the 7.6 client debugs above the signed half
+inline constexpr uint64_t EXPERIENCE_LIMIT = std::numeric_limits<int32_t>::max();
+
+// The smallest power of ten that brings value down to limit.
+constexpr uint64_t factor(uint64_t value, uint64_t limit)
+{
+	uint64_t factor = 1;
+	while (value / factor > limit) {
+		factor *= 10;
+	}
+	return factor;
+}
+
+} // namespace tfs::statswire
+
 class ProtocolGame final : public Protocol
 {
 public:
@@ -177,6 +200,8 @@ private:
 	void sendCancelTarget();
 	void sendCreatureOutfit(const Creature* creature, const Outfit_t& outfit);
 	void sendStats();
+	void offerWideStats();
+	void noticeExperienceFactor();
 	void sendExperienceTracker(int64_t rawExp, int64_t finalExp);
 	void sendClientFeatures();
 	void sendTextMessage(const TextMessage& message);
@@ -299,9 +324,13 @@ private:
 
 	bool debugAssertSent = false;
 	bool acceptPackets = false;
-	// set once the client has been handed GameDoubleHealth (see sendAddCreature):
+	// set once the client has been handed GameDoubleHealth (see offerWideStats):
 	// hit points and mana then leave as u32 instead of the 7.x u16 pairs.
 	bool wideStats = false;
+	// the same for GameDoubleExperience: experience then leaves as u64.
+	bool wideExperience = false;
+	// what the experience in the last stats packet was divided by
+	uint64_t shownExperienceFactor = 1;
 };
 
 #endif // FS_PROTOCOLGAME_H
