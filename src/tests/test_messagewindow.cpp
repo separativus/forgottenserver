@@ -29,6 +29,13 @@ struct SessionVersion
 };
 template struct PrivateAccess<SessionVersion, &ProtocolGame::version>;
 
+struct DeliverPrivateMessage
+{
+	using type = void (Game::*)(const std::string&, uint32_t, SpeakClasses, const std::string&);
+	friend type access(DeliverPrivateMessage);
+};
+template struct PrivateAccess<DeliverPrivateMessage, &Game::deliverPrivateMessage>;
+
 namespace {
 
 /// The packets as the client gets them: 0xAD + name, 0xAC + channel id + name.
@@ -57,6 +64,11 @@ struct Fixture
 	{
 		session->getCurrentBuffer().reset();
 		waits = player.openMessageWindow(sender);
+		return sent();
+	}
+
+	std::string sent()
+	{
 		const auto& out = session->getCurrentBuffer();
 		return out ? std::string{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()} : "";
 	}
@@ -154,4 +166,15 @@ BOOST_FIXTURE_TEST_CASE(test_no_jump_back_out_of_the_npcs_reach, TalkFixture)
 	BOOST_TEST(message("Anna") == window("Anna") + npcTab());
 	player.setParent(&away);
 	BOOST_TEST(message("Bert") == window("Bert"));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_the_text_arrives_when_its_sender_is_gone, Fixture)
+{
+	player.setName("Bert");
+	g_game.addPlayer(&player);
+	(*session).*access(SessionVersion{}) = 760;
+	// nobody called Anna is in the game
+	(g_game.*access(DeliverPrivateMessage{}))("Anna", player.getID(), TALKTYPE_PRIVATE, "bye");
+	BOOST_TEST(sent() == "\xAA" + text("Anna") + std::string{static_cast<char>(TALKTYPE_PRIVATE)} + text("bye"));
+	g_game.removePlayer(&player);
 }

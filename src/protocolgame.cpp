@@ -340,6 +340,7 @@ void ProtocolGame::connect(uint32_t playerId, OperatingSystem_t operatingSystem)
 	player->incrementReferenceCounter();
 
 	g_chat->removeUserFromAllChannels(*player);
+	player->setNpcChannel(false); // the new client has no tab yet
 	player->setOperatingSystem(operatingSystem);
 	player->isConnecting = false;
 
@@ -1188,7 +1189,7 @@ void ProtocolGame::parseSay(NetworkMessage& msg)
 	}
 
 	auto text = msg.getString();
-	if (text.length() > 255) {
+	if (utf8Length(text) > 255) {
 		return;
 	}
 
@@ -1555,7 +1556,7 @@ void ProtocolGame::sendStats()
 	AddPlayerStats(msg);
 	writeToOutputBuffer(msg);
 
-	noticeExperienceFactor();
+	noticeStatsFactors();
 }
 
 void ProtocolGame::offerWideStats()
@@ -1605,29 +1606,37 @@ void ProtocolGame::offerWideStats()
 	writeToOutputBuffer(msg);
 }
 
-void ProtocolGame::noticeExperienceFactor()
+void ProtocolGame::noticeStatsFactors()
 {
-	// The number on the original client drops to a tenth the moment the
-	// experience outgrows its field, so say what to multiply it by: at login,
-	// when the limit is crossed and when a death leads back below it. Only this
-	// place sees all three. (Health and mana are explained at login by the
-	// datapack, converters/parity.py STATS_NOTICE_LUA.)
-	const uint64_t experience = player->getExperience();
-	const uint64_t factor =
-	    wideExperience ? 1 : tfs::statswire::factor(experience, tfs::statswire::EXPERIENCE_LIMIT);
-	if (factor == shownExperienceFactor) {
+	// A number on the original client drops to a tenth the moment it outgrows
+	// its field, so say what to multiply it by: at login, when the limit is
+	// crossed and when a death leads back below it. Only this place sees all
+	// three. A field the client reads in full has no limit to explain.
+	constexpr uint64_t unlimited = std::numeric_limits<uint64_t>::max();
+	const uint64_t poolLimit = wideStats ? unlimited : tfs::statswire::POOL_LIMIT;
+	noticeStatsFactor("health", player->getMaxHealth(), poolLimit, shownHealthFactor);
+	noticeStatsFactor("mana", player->getMaxMana(), poolLimit, shownManaFactor);
+	noticeStatsFactor("experience", player->getExperience(),
+	                  wideExperience ? unlimited : tfs::statswire::EXPERIENCE_LIMIT, shownExperienceFactor);
+}
+
+void ProtocolGame::noticeStatsFactor(std::string_view name, uint64_t value, uint64_t limit, uint64_t& shownFactor)
+{
+	const uint64_t factor = tfs::statswire::factor(value, limit);
+	if (factor == shownFactor) {
 		return;
 	}
 
-	shownExperienceFactor = factor;
+	shownFactor = factor;
 	if (factor == 1) {
-		sendTextMessage(TextMessage(MESSAGE_EVENT_ADVANCE, "Your experience is shown in full again."));
+		sendTextMessage(
+		    TextMessage(MESSAGE_EVENT_ADVANCE, fmt::format("Your {:s} is shown in full again.", name)));
 		return;
 	}
 	sendTextMessage(TextMessage(
 	    MESSAGE_EVENT_ADVANCE,
-	    fmt::format("Your client cannot count past {:d}, so your experience of {:d} is shown as {:d} (multiply by {:d}).",
-	                tfs::statswire::EXPERIENCE_LIMIT, experience, experience / factor, factor)));
+	    fmt::format("Your client cannot count past {:d}, so your {:s} of {:d} is shown as {:d} (multiply by {:d}).",
+	                limit, name, value, value / factor, factor)));
 }
 
 void ProtocolGame::sendExperienceTracker(int64_t, int64_t)
@@ -2040,14 +2049,15 @@ void ProtocolGame::sendPrivateMessageFrom(const Creature* speaker, const std::st
 
 void ProtocolGame::sendPrivateMessage(const Player* speaker, SpeakClasses type, const std::string& text)
 {
+	sendPrivateMessage(speaker ? speaker->getName() : std::string{}, type, text);
+}
+
+void ProtocolGame::sendPrivateMessage(const std::string& speaker, SpeakClasses type, const std::string& text)
+{
 	NetworkMessage msg;
 	msg.addByte(0xAA);
 	AddStatementId(msg);
-	if (speaker) {
-		msg.addString(speaker->getName());
-	} else {
-		msg.addString("");
-	}
+	msg.addString(speaker);
 	msg.addByte(type);
 	msg.addString(text);
 	writeToOutputBuffer(msg);
@@ -2511,7 +2521,7 @@ void ProtocolGame::sendTextWindow(uint32_t windowTextId, Item* item, uint16_t ma
 		msg.addString(item->getText());
 	} else {
 		const std::string& text = item->getText();
-		msg.add<uint16_t>(text.size());
+		msg.add<uint16_t>(utf8Length(text));
 		msg.addString(text);
 	}
 
@@ -2527,7 +2537,7 @@ void ProtocolGame::sendTextWindow(uint32_t windowTextId, uint32_t itemId, const 
 	msg.addByte(0x96);
 	msg.add<uint32_t>(windowTextId);
 	msg.addItem(itemId, 1);
-	msg.add<uint16_t>(text.size());
+	msg.add<uint16_t>(utf8Length(text));
 	msg.addString(text);
 	msg.addString(""); // writer name
 	writeToOutputBuffer(msg);

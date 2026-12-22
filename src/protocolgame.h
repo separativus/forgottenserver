@@ -181,6 +181,7 @@ private:
 	void sendToChannel(const Creature* creature, SpeakClasses type, const std::string& text, uint16_t channelId);
 	void sendLogMessage(const std::string& text);
 	void sendPrivateMessage(const Player* speaker, SpeakClasses type, const std::string& text);
+	void sendPrivateMessage(const std::string& speaker, SpeakClasses type, const std::string& text);
 	void sendPrivateMessageFrom(const Creature* speaker, const std::string& text);
 	void sendIcons(uint32_t icons);
 	void sendFYIBox(const std::string& message);
@@ -202,7 +203,8 @@ private:
 	void sendCreatureOutfit(const Creature* creature, const Outfit_t& outfit);
 	void sendStats();
 	void offerWideStats();
-	void noticeExperienceFactor();
+	void noticeStatsFactors();
+	void noticeStatsFactor(std::string_view name, uint64_t value, uint64_t limit, uint64_t& shownFactor);
 	void sendExperienceTracker(int64_t rawExp, int64_t finalExp);
 	void sendClientFeatures();
 	void sendTextMessage(const TextMessage& message);
@@ -332,7 +334,9 @@ private:
 	bool wideStats = false;
 	// the same for GameDoubleExperience: experience then leaves as u64.
 	bool wideExperience = false;
-	// what the experience in the last stats packet was divided by
+	// what the numbers in the last stats packet were divided by
+	uint64_t shownHealthFactor = 1;
+	uint64_t shownManaFactor = 1;
 	uint64_t shownExperienceFactor = 1;
 };
 

@@ -2397,7 +2397,7 @@ void Game::playerWriteItem(uint32_t playerId, uint32_t windowTextId, std::string
 	uint32_t internalWindowTextId = 0;
 
 	Item* writeItem = player->getWriteItem(internalWindowTextId, maxTextLength);
-	if (text.length() > maxTextLength || windowTextId != internalWindowTextId) {
+	if (utf8Length(text) > maxTextLength || windowTextId != internalWindowTextId) {
 		return;
 	}
 
@@ -3494,8 +3494,8 @@ bool Game::playerSpeakTo(Player* player, SpeakClasses type, const std::string& r
 	toPlayer->onCreatureSay(player, type, text);
 	if (delayed) {
 		g_scheduler.addEvent(createSchedulerTask(
-		    150, [this, senderId = player->getID(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
-			    deliverPrivateMessage(senderId, receiverId, type, text);
+		    150, [this, sender = player->getName(), receiverId = toPlayer->getID(), type, text = std::string{text}]() {
+			    deliverPrivateMessage(sender, receiverId, type, text);
 		    }));
 	} else {
 		toPlayer->sendPrivateMessage(player, type, text);
@@ -3509,14 +3509,13 @@ bool Game::playerSpeakTo(Player* player, SpeakClasses type, const std::string& r
 	return true;
 }
 
-void Game::deliverPrivateMessage(uint32_t senderId, uint32_t receiverId, SpeakClasses type, const std::string& text)
+// The sender may have logged out since, so the caller passes the name: the 7.x packet says no more about the sender.
+void Game::deliverPrivateMessage(const std::string& sender, uint32_t receiverId, SpeakClasses type,
+                                 const std::string& text)
 {
-	Player* sender = getPlayerByID(senderId);
-	Player* receiver = getPlayerByID(receiverId);
-	if (!sender || !receiver) {
-		return;
+	if (Player* receiver = getPlayerByID(receiverId)) {
+		receiver->sendPrivateMessage(sender, type, text);
 	}
-	receiver->sendPrivateMessage(sender, type, text);
 }
 
 void Game::playerSpeakToNpc(Player* player, const std::string& text)

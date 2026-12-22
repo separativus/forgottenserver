@@ -146,6 +146,12 @@ bool caseInsensitiveStartsWith(std::string_view str, std::string_view prefix)
 	                                                 [](char a, char b) { return tolower(a) == tolower(b); });
 }
 
+size_t utf8Length(std::string_view str)
+{
+	// every byte that does not continue a character (0b10xxxxxx) starts one
+	return std::count_if(str.begin(), str.end(), [](char c) { return (c & 0xC0) != 0x80; });
+}
+
 std::vector<std::string_view> explodeString(std::string_view inString, const std::string& separator,
                                             int32_t limit /* = -1*/)
 {

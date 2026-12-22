@@ -14,6 +14,7 @@ set(tests_SRC
     ${CMAKE_CURRENT_LIST_DIR}/test_sha1.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_speedconditions.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_statswire.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_textlength.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_towndepot.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_walkrules.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_xtea.cpp

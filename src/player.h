@@ -602,6 +602,12 @@ public:
 			client->sendPrivateMessage(speaker, type, text);
 		}
 	}
+	void sendPrivateMessage(const std::string& speaker, SpeakClasses type, const std::string& text)
+	{
+		if (client) {
+			client->sendPrivateMessage(speaker, type, text);
+		}
+	}
 	void sendCreatureSquare(const Creature* creature, SquareColor_t color)
 	{
 		if (client) {
