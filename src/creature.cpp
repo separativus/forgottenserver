@@ -30,9 +30,11 @@ namespace {
 // step duration is waited for twice), base speed cap from Creature::getNormalSpeed
 // (creature.h:278-300, min(900, 220 + 2 * (level - 1))), overall cap from
 // Player::getSpeed (player.h:368-371). A step never held back item use, and a
-// change of speed took effect at once (Game::changeSpeed, game.cpp:5203).
-constexpr Rules classicRules{true, 2, 900, 1000, false};
-constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true};
+// change of speed took effect at once (Game::changeSpeed, game.cpp:5203). Only a
+// step set lastmove (protocol.cpp:67, game.cpp:4851), Game::teleport
+// (game.cpp:3737) did not: ladders, ropes and scripts cost no time.
+constexpr Rules classicRules{true, 2, 900, 1000, false, false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true};
 
 } // namespace
 

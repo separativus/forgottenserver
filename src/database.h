@@ -198,8 +198,13 @@ public:
 
 	bool begin()
 	{
+		// a transaction that did not start holds no lock, so there is nothing to roll back
+		if (!Database::getInstance().beginTransaction()) {
+			return false;
+		}
+
 		state = STATE_START;
-		return Database::getInstance().beginTransaction();
+		return true;
 	}
 
 	bool commit()

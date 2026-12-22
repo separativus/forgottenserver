@@ -9713,7 +9713,7 @@ int LuaScriptInterface::luaPlayerShowTextDialog(lua_State* L)
 
 	if (!text.empty()) {
 		item->setText(text);
-		length = std::max<int32_t>(text.size(), length);
+		length = std::max<int32_t>(utf8Length(text), length);
 	}
 
 	item->setParent(player);

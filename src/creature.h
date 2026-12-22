@@ -68,6 +68,7 @@ struct Rules
 	int32_t maxBaseSpeed; ///< where the speed gained by level stops
 	int32_t maxSpeed;     ///< fastest a player walks, haste and equipment included
 	bool slowStepHolds;   ///< a paralyzed step delays item use and the cure until it is over
+	bool teleportHolds;   ///< after a teleport the next step waits as after a step
 };
 
 const Rules& getRules(bool classic);

@@ -5,6 +5,7 @@
 #include "../condition.h"
 #include "../game.h"
 #include "../item.h"
+#include "../luascript.h"
 #include "../player.h"
 #include "../tile.h"
 #include "../tools.h"
@@ -13,6 +14,7 @@
 #include <boost/test/unit_test.hpp>
 
 extern Game g_game;
+extern LuaEnvironment g_luaEnvironment;
 
 struct ItemTypes
 {
@@ -96,4 +98,43 @@ BOOST_FIXTURE_TEST_CASE(test_a_text_past_the_limit_is_not_written, WriteFixture)
 	write("before");
 	BOOST_TEST(write(std::string(65, 'x')) == "before");
 	BOOST_TEST(write(umlauts(65)) == "before");
+}
+
+BOOST_FIXTURE_TEST_CASE(test_a_name_takes_as_many_umlauts_as_letters, WriteFixture)
+{
+	Player other{nullptr};
+	other.setGUID(2);
+	other.setName(umlauts(25));
+	other.setID();
+	g_game.addPlayer(&other);
+
+	Player* found = nullptr;
+	BOOST_TEST(g_game.getPlayerByNameWildcard(umlauts(25), found) == RETURNVALUE_NOERROR);
+	BOOST_TEST(found == &other);
+	found = nullptr;
+	BOOST_TEST(g_game.getPlayerByNameWildcard(umlauts(20) + "~", found) == RETURNVALUE_NOERROR);
+	BOOST_TEST(found == &other);
+	BOOST_TEST(g_game.getPlayerByNameWildcard(umlauts(26), found) == RETURNVALUE_PLAYERWITHTHISNAMEISNOTONLINE);
+
+	g_game.removePlayer(&other);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_a_text_dialog_is_as_long_as_its_text_in_characters, WriteFixture)
+{
+	lua_State* L = g_luaEnvironment.getLuaState();
+	const auto dialogLength = [&](const std::string& text, int length) {
+		tfs::lua::pushUserdata<Player>(L, &player);
+		tfs::lua::setMetatable(L, -1, "Player");
+		lua_setglobal(L, "reader");
+		const auto code = fmt::format("reader:showTextDialog({:d}, '{:s}', true, {:d})", LABEL, text, length);
+		BOOST_REQUIRE(luaL_dostring(L, code.c_str()) == 0);
+		uint32_t windowTextId;
+		uint16_t maxWriteLen;
+		player.getWriteItem(windowTextId, maxWriteLen);
+		return maxWriteLen;
+	};
+	BOOST_TEST(dialogLength(umlauts(40), 64) == 64);
+	BOOST_TEST(dialogLength(umlauts(64), 64) == 64);
+	BOOST_TEST(dialogLength(umlauts(70), 64) == 70);
+	BOOST_TEST(dialogLength(std::string(70, 'x'), 64) == 70);
 }
