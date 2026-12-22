@@ -78,7 +78,9 @@ bool IOMapSerialize::saveHouseItems()
 		return false;
 	}
 
-	DBInsert stmt("INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
+	// No check of the foreign key: it needs the houses row, which a failed saveHouseInfo leaves locked or missing, and
+	// would refuse the items of all houses.
+	DBInsert stmt("SET STATEMENT foreign_key_checks = 0 FOR INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
 
 	PropWriteStream stream;
 	for (const auto& it : g_game.map.houses.getHouses()) {
