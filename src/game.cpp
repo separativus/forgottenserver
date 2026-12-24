@@ -612,8 +612,20 @@ void Game::playerMoveThing(uint32_t playerId, const Position& fromPos, uint16_t 
 		}
 
 		if (movingCreature->getPosition().isInRange(player->getPosition(), 1, 1, 0)) {
+			int32_t delay = MOVE_CREATURE_INTERVAL;
+			if (!tfs::walk::getRules().pushWaits) {
+				// who drags himself finishes his step first
+				delay = movingCreature == player ? player->getWalkDelay() : 0;
+			}
+
+			if (delay <= 0) {
+				player->resetIdleTime();
+				playerMoveCreature(player, movingCreature, movingCreature->getPosition(), tile);
+				return;
+			}
+
 			SchedulerTask* task = createSchedulerTask(
-			    MOVE_CREATURE_INTERVAL, [=, this, playerID = player->getID(), creatureID = movingCreature->getID()]() {
+			    delay, [=, this, playerID = player->getID(), creatureID = movingCreature->getID()]() {
 				    playerMoveCreatureByID(playerID, creatureID, fromPos, toPos);
 			    });
 			player->setNextActionTask(task);
@@ -656,7 +668,9 @@ void Game::playerMoveCreatureByID(uint32_t playerId, uint32_t movingCreatureId, 
 void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Position& movingCreatureOrigPos,
                               Tile* toTile)
 {
-	if (!player->canDoAction()) {
+	// under the classic rules only the way to a creature further off waits until the player may act again
+	if ((tfs::walk::getRules().pushWaits || !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) &&
+	    !player->canDoAction()) {
 		uint32_t delay = player->getNextActionTime();
 		SchedulerTask* task =
 		    createSchedulerTask(delay, [=, this, playerID = player->getID(), movingCreatureID = movingCreature->getID(),

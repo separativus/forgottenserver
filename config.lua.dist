@@ -64,8 +64,11 @@ mapAuthor = "Komic"
 -- NOTE: classicWalking set to true walks the way a 7.x client animates it: a step
 -- takes 1000 * ground speed / speed milliseconds, a diagonal step twice that, the
 -- base speed stops rising at 900 (level 341) and no player walks faster than 1000.
+-- It also keeps the old server's rules for other moves: a teleport or a push costs
+-- the moved creature no step, and a push happens at once and as often as one drags.
 -- Set it to false for clients that use the newer rules: logarithmic step formula in
--- beats of 50 ms, diagonal steps three times as long, speed up to 1500.
+-- beats of 50 ms, diagonal steps three times as long, speed up to 1500; a teleport
+-- or a push then holds the next step, and a push waits a second.
 -- NOTE: forceMonsterTypesOnLoad loads all monster types on startup to validate them.
 -- You can disable it to save some memory if you don't see any errors at startup.
 allowChangeOutfit = true

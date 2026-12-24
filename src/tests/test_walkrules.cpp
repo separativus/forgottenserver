@@ -34,6 +34,20 @@ struct LastStep
 };
 template struct PrivateAccess<LastStep, &Creature::lastStep>;
 
+struct ActionTask
+{
+	using type = uint32_t Player::*;
+	friend type access(ActionTask);
+};
+template struct PrivateAccess<ActionTask, &Player::actionTaskEvent>;
+
+struct IdleTime
+{
+	using type = int32_t Player::*;
+	friend type access(IdleTime);
+};
+template struct PrivateAccess<IdleTime, &Player::idleTime>;
+
 namespace {
 
 /// A player at speed 220 on ground 150: a step takes 681 ms, by the modern rules 550 ms.
@@ -115,6 +129,25 @@ struct Pusher
 	}
 	Group group{};
 	Player player{nullptr};
+};
+
+/// A player the game finds by the id his packets carry, who drags creatures by mouse.
+struct Online
+{
+	Online(Player& player, uint32_t guid) : player{player}
+	{
+		player.setGUID(guid);
+		player.setName(std::to_string(guid));
+		player.setID();
+		g_game.addPlayer(&player);
+	}
+	~Online() { g_game.removePlayer(&player); }
+
+	void drag(const Position& from, const Position& to) { g_game.playerMoveThing(player.getID(), from, 0, 0, to, 1); }
+	/// The drag has not happened yet: it waits for its time.
+	bool waits() const { return player.*access(ActionTask{}) != 0; }
+
+	Player& player;
 };
 
 struct ClassicWalker : Walker
@@ -250,4 +283,81 @@ BOOST_FIXTURE_TEST_CASE(test_modern_push_holds_the_next_step, ModernWalker)
 	BOOST_TEST(player.getWalkDelay() > 450);
 	push(east, start, other.player);
 	BOOST_TEST(player.getPosition() == east);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_happens_at_once_every_time, ClassicWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	other.player.*access(IdleTime{}) = 60000;
+	standStill();
+	pusher.drag(start, east);
+	BOOST_REQUIRE(player.getPosition() == east);
+	pusher.drag(east, start);
+	BOOST_REQUIRE(player.getPosition() == start);
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(!pusher.waits());
+	BOOST_TEST(other.player.getIdleTime() == 0); // who pushes is not idle
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_does_not_wait_for_the_pusher, ClassicWalker)
+{
+	Pusher other{southEast};
+	other.player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+	standStill();
+	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == east);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_at_once_is_still_checked, ClassicWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, southEast); // no room: the pusher stands there
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(!pusher.waits()); // refused at once, not put off
+	step(east);
+	pusher.drag(east, start); // not pushable before the step is over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(!pusher.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_still_waits_for_the_pusher, ClassicWalker)
+{
+	Pusher other{upstairs};
+	Online pusher{other.player, 1};
+	other.player.setNextAction(OTSYS_TIME() + 1000);
+	standStill();
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(pusher.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step_only, ClassicWalker)
+{
+	Online self{player, 1};
+	player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item
+	standStill();
+	self.drag(start, east);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	self.drag(east, start); // the step to the east is not over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(self.waits()); // how long is not checked: the player keeps only the id of what waits
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, ModernWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(pusher.waits());
+
+	other.player.setNextAction(OTSYS_TIME() + 1000);
+	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == start);
 }
