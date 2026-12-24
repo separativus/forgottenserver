@@ -65,17 +65,22 @@ mapAuthor = "Komic"
 -- takes 1000 * ground speed / speed milliseconds, a diagonal step twice that, the
 -- base speed stops rising at 900 (level 341) and no player walks faster than 1000.
 -- It also keeps the old server's rules for other moves: a teleport or a push costs
--- the moved creature no step, a push happens at once and as often as one drags, and
+-- the moved creature no step, a push happens at once and as often as one drags,
 -- nobody is dragged by somebody else onto a tile that changes the floor or onto a
 -- teleporter, or falls where a trap opens under him. A creature that is not next to
 -- who drags it stays where it is ("You are too far away."), and who drags himself
--- diagonally waits one step, not two.
+-- diagonally waits one step, not two. No field that hurts keeps a monster from
+-- stepping onto a tile or from being put there: it steps into one also when it
+-- finds no way to its target, steps around it, flees or keeps its distance, and its
+-- path counts no cost for one. Only a monster without a target takes no random step
+-- into a field that hurts it.
 -- Set it to false for clients that use the newer rules: logarithmic step formula in
 -- beats of 50 ms, diagonal steps three times as long, speed up to 1500; a teleport
 -- or a push then holds the next step, and a push waits a second and takes the pushed
 -- creature up a stair, down a hole or through a teleporter. Who drags a creature
--- that is not next to him then walks to it first, and a diagonal step costs the
--- same by mouse as on foot.
+-- that is not next to him then walks to it first, a diagonal step costs the same by
+-- mouse as on foot, and a monster keeps off a field that hurts it unless it is on
+-- its way to a target.
 -- NOTE: forceMonsterTypesOnLoad loads all monster types on startup to validate them.
 -- You can disable it to save some memory if you don't see any errors at startup.
 allowChangeOutfit = true

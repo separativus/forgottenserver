@@ -73,6 +73,7 @@ struct Rules
 	bool pushTakesStairs; ///< a creature dragged by somebody else goes up a stair, down a hole, through a teleporter
 	bool pushWalksThere;  ///< who drags a creature that is not next to him walks to it first
 	bool dragCostsAsWalk; ///< who drags himself diagonally pays for a diagonal step
+	bool fieldsHoldBack;  ///< a field that hurts a monster keeps it off the tile unless it is on a way to a target
 };
 
 const Rules& getRules(bool classic);
