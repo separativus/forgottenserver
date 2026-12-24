@@ -39,9 +39,15 @@ namespace {
 // finished his step first (protocol76.cpp:1491-1492). Nobody was dragged by
 // somebody else onto a tile that changes the floor or onto a teleporter
 // (game.cpp:1871-1878); who dragged himself there went through, and a pitfall
-// opened only under who moved himself (game.cpp:3374-3416).
-constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false};
-constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true};
+// opened only under who moved himself (game.cpp:3374-3416). Who dragged a
+// creature that was not next to him, or was on another floor, was told "Too far
+// away..." and nothing moved (Game::onPrepareMoveThing, game.cpp:1468-1478, the
+// FIXY branch). Only staff with accessremote could drag a monster or an NPC
+// from afar; here nobody can. Who dragged himself waited for one step time in
+// every direction (protocol76.cpp:1491-1492, Protocol::sleepTillMove,
+// protocol.cpp:55-68).
+constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true};
 
 } // namespace
 

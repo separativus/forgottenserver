@@ -44,6 +44,13 @@ struct ActionTask
 };
 template struct PrivateAccess<ActionTask, &Player::actionTaskEvent>;
 
+struct WalkTask
+{
+	using type = SchedulerTask* Player::*;
+	friend type access(WalkTask);
+};
+template struct PrivateAccess<WalkTask, &Player::walkTask>;
+
 struct IdleTime
 {
 	using type = int32_t Player::*;
@@ -78,7 +85,7 @@ struct Walker
 		types[GROUND].id = GROUND;
 		types[GROUND].group = ITEM_GROUP_GROUND;
 		types[GROUND].speed = 150;
-		for (const Position& pos : {start, east, southEast, upstairs}) {
+		for (const Position& pos : {start, east, twoEast, southEast, upstairs}) {
 			if (!g_game.map.getTile(pos)) {
 				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
 				tile->internalAddThing(new Item(GROUND));
@@ -117,6 +124,7 @@ struct Walker
 	static constexpr uint16_t GROUND = 100;
 	const Position start{100, 100, 7};
 	const Position east{101, 100, 7};
+	const Position twoEast{102, 100, 7};
 	const Position southEast{101, 101, 7};
 	const Position upstairs{100, 101, 6};
 	Group group{};
@@ -159,6 +167,8 @@ struct Online
 	void drag(const Position& from, const Position& to) { g_game.playerMoveThing(player.getID(), from, 0, 0, to, 1); }
 	/// The drag has not happened yet: it waits for its time.
 	bool waits() const { return player.*access(ActionTask{}) != 0; }
+	/// He is on his way to the creature: the drag waits for the end of his walk.
+	bool walksThere() const { return player.*access(WalkTask{}) != nullptr; }
 
 	Player& player;
 };
@@ -427,15 +437,26 @@ BOOST_FIXTURE_TEST_CASE(test_classic_push_at_once_is_still_checked, ClassicWalke
 	BOOST_TEST(!pusher.waits());
 }
 
-BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_still_waits_for_the_pusher, ClassicWalker)
+BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_is_refused_at_once, ClassicWalker)
 {
-	Pusher other{upstairs};
-	Online pusher{other.player, 1};
-	other.player.setNextAction(OTSYS_TIME() + 1000);
-	standStill();
-	pusher.drag(start, east);
-	BOOST_TEST(player.getPosition() == start);
-	BOOST_TEST(pusher.waits());
+	// two tiles off, and one tile off on another floor
+	for (const Position& pos : {twoEast, upstairs}) {
+		auto session = std::make_shared<ProtocolGame>(nullptr);
+		Pusher other{pos, session};
+		Online pusher{other.player, 1};
+		standStill();
+		pusher.drag(start, east);
+		BOOST_TEST(!pusher.walksThere());
+		other.player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+		pusher.drag(start, east);
+		BOOST_TEST(!pusher.waits());
+		BOOST_TEST(player.getPosition() == start);
+
+		const auto& out = session->getCurrentBuffer();
+		BOOST_REQUIRE(out);
+		const std::string told{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+		BOOST_TEST(told.find("You are too far away.") != std::string::npos);
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step_only, ClassicWalker)
@@ -451,6 +472,46 @@ BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step
 	BOOST_TEST(self.waits()); // how long is not checked: the player keeps only the id of what waits
 }
 
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_diagonally_waits_one_step, ClassicWalker)
+{
+	Online self{player, 1};
+	standStill();
+	self.drag(start, southEast);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	BOOST_TEST(player.getWalkDelay() <= 681);
+}
+
+// A step by keyboard and a step of a walk the server makes are one and the same move (Creature::onWalk).
+BOOST_FIXTURE_TEST_CASE(test_classic_diagonal_step_that_is_walked_still_costs_two, ClassicWalker)
+{
+	standStill();
+	BOOST_REQUIRE(g_game.internalMoveCreature(&player, DIRECTION_SOUTHEAST, FLAG_IGNOREFIELDDAMAGE) ==
+	              RETURNVALUE_NOERROR);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 1300);
+	BOOST_TEST(player.getWalkDelay() <= 1362);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_self_drag_that_fails_changes_no_step, ClassicWalker)
+{
+	Pusher other{east};
+	step(southEast); // diagonal: two steps
+	standStill();
+	push(southEast, east, player); // no room: somebody stands there
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getEventStepTicks() == 1362); // what the step before cost still counts
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_player_who_drags_himself_diagonally_waits_a_diagonal_step, ModernWalker)
+{
+	standStill();
+	push(start, southEast, player);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 1550);
+	BOOST_TEST(player.getWalkDelay() <= 1650);
+}
+
 BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, ModernWalker)
 {
 	Pusher other{southEast};
@@ -462,6 +523,22 @@ BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, Mode
 
 	other.player.setNextAction(OTSYS_TIME() + 1000);
 	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_drag_from_a_distance_walks_there_first, ModernWalker)
+{
+	Pusher other{twoEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, southEast);
+	BOOST_TEST(pusher.walksThere());
+	other.player.onWalkComplete(); // he has arrived: the drag waits for its time now
+
+	other.player.setNextAction(OTSYS_TIME() + 1000); // and he does not set out before he may act again
+	pusher.drag(start, southEast);
+	BOOST_TEST(pusher.waits());
+	BOOST_TEST(!pusher.walksThere());
 	BOOST_TEST(player.getPosition() == start);
 }
 
