@@ -69,6 +69,8 @@ struct Rules
 	int32_t maxSpeed;     ///< fastest a player walks, haste and equipment included
 	bool slowStepHolds;   ///< a paralyzed step delays item use and the cure until it is over
 	bool otherMovesHold;  ///< after a teleport or a push the next step waits as after a step
+	bool pushWaits;       ///< a dragged creature moves a second later, and not before its pusher may act again
+	bool pushTakesStairs; ///< a creature dragged by somebody else goes up a stair, down a hole, through a teleporter
 };
 
 const Rules& getRules(bool classic);

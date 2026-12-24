@@ -612,8 +612,20 @@ void Game::playerMoveThing(uint32_t playerId, const Position& fromPos, uint16_t 
 		}
 
 		if (movingCreature->getPosition().isInRange(player->getPosition(), 1, 1, 0)) {
+			int32_t delay = MOVE_CREATURE_INTERVAL;
+			if (!tfs::walk::getRules().pushWaits) {
+				// who drags himself finishes his step first
+				delay = movingCreature == player ? player->getWalkDelay() : 0;
+			}
+
+			if (delay <= 0) {
+				player->resetIdleTime();
+				playerMoveCreature(player, movingCreature, movingCreature->getPosition(), tile);
+				return;
+			}
+
 			SchedulerTask* task = createSchedulerTask(
-			    MOVE_CREATURE_INTERVAL, [=, this, playerID = player->getID(), creatureID = movingCreature->getID()]() {
+			    delay, [=, this, playerID = player->getID(), creatureID = movingCreature->getID()]() {
 				    playerMoveCreatureByID(playerID, creatureID, fromPos, toPos);
 			    });
 			player->setNextActionTask(task);
@@ -656,7 +668,9 @@ void Game::playerMoveCreatureByID(uint32_t playerId, uint32_t movingCreatureId, 
 void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Position& movingCreatureOrigPos,
                               Tile* toTile)
 {
-	if (!player->canDoAction()) {
+	// under the classic rules only the way to a creature further off waits until the player may act again
+	if ((tfs::walk::getRules().pushWaits || !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) &&
+	    !player->canDoAction()) {
 		uint32_t delay = player->getNextActionTime();
 		SchedulerTask* task =
 		    createSchedulerTask(delay, [=, this, playerID = player->getID(), movingCreatureID = movingCreature->getID(),
@@ -716,7 +730,12 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 	}
 
 	if (player != movingCreature) {
-		if (toTile->hasFlag(TILESTATE_BLOCKPATH)) {
+		if (!tfs::walk::getRules().pushTakesStairs &&
+		    (toTile->hasFlag(TILESTATE_FLOORCHANGE) || toTile->getTeleportItem())) {
+			// under the classic rules nobody is dragged up or down a floor or through a teleporter
+			player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+			return;
+		} else if (toTile->hasFlag(TILESTATE_BLOCKPATH)) {
 			player->sendCancelMessage(RETURNVALUE_NOTENOUGHROOM);
 			return;
 		} else if ((movingCreature->getZone() == ZONE_PROTECTION && !toTile->hasFlag(TILESTATE_PROTECTIONZONE)) ||
@@ -747,7 +766,18 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 
 	const uint64_t lastStep = movingCreature->lastStep;
 	const uint32_t lastStepCost = movingCreature->lastStepCost;
-	ReturnValue ret = internalMoveCreature(*movingCreature, *toTile);
+	ReturnValue ret;
+	if (player != movingCreature && !tfs::walk::getRules().pushTakesStairs) {
+		// under the classic rules who is dragged by somebody else stays on the tile he is put on, also when a
+		// trap opens under him
+		ret = movingCreature->hasCondition(CONDITION_ROOT) ? RETURNVALUE_NOTPOSSIBLE
+		                                                   : toTile->queryAdd(0, *movingCreature, 1, 0);
+		if (ret == RETURNVALUE_NOERROR) {
+			map.moveCreature(*movingCreature, *toTile);
+		}
+	} else {
+		ret = internalMoveCreature(*movingCreature, *toTile);
+	}
 	// who moves himself by mouse makes a step
 	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
 		movingCreature->lastStep = lastStep;

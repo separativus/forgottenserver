@@ -8,7 +8,10 @@
 #include "../events.h"
 #include "../game.h"
 #include "../movement.h"
+#include "../outputmessage.h"
 #include "../player.h"
+#include "../protocolgame.h"
+#include "../teleport.h"
 #include "../tile.h"
 #include "private_access.h"
 
@@ -33,6 +36,27 @@ struct LastStep
 	friend type access(LastStep);
 };
 template struct PrivateAccess<LastStep, &Creature::lastStep>;
+
+struct ActionTask
+{
+	using type = uint32_t Player::*;
+	friend type access(ActionTask);
+};
+template struct PrivateAccess<ActionTask, &Player::actionTaskEvent>;
+
+struct IdleTime
+{
+	using type = int32_t Player::*;
+	friend type access(IdleTime);
+};
+template struct PrivateAccess<IdleTime, &Player::idleTime>;
+
+struct SessionPlayer
+{
+	using type = Player* ProtocolGame::*;
+	friend type access(SessionPlayer);
+};
+template struct PrivateAccess<SessionPlayer, &ProtocolGame::player>;
 
 namespace {
 
@@ -99,11 +123,14 @@ struct Walker
 	Player player{nullptr};
 };
 
-/// Somebody else, who stands south-east of the start.
+/// Somebody else, who stands south-east of the start. With a session, what he is told can be read from it.
 struct Pusher
 {
-	explicit Pusher(const Position& pos)
+	explicit Pusher(const Position& pos, ProtocolGame_ptr session = nullptr) : player{session}
 	{
+		if (session) {
+			(*session).*access(SessionPlayer{}) = &player;
+		}
 		player.setGroup(&group);
 		player.incrementReferenceCounter();
 		BOOST_REQUIRE(g_game.map.placeCreature(pos, &player, false, true));
@@ -114,7 +141,116 @@ struct Pusher
 		player.getTile()->removeThing(&player, 0);
 	}
 	Group group{};
-	Player player{nullptr};
+	Player player;
+};
+
+/// A player the game finds by the id his packets carry, who drags creatures by mouse.
+struct Online
+{
+	Online(Player& player, uint32_t guid) : player{player}
+	{
+		player.setGUID(guid);
+		player.setName(std::to_string(guid));
+		player.setID();
+		g_game.addPlayer(&player);
+	}
+	~Online() { g_game.removePlayer(&player); }
+
+	void drag(const Position& from, const Position& to) { g_game.playerMoveThing(player.getID(), from, 0, 0, to, 1); }
+	/// The drag has not happened yet: it waits for its time.
+	bool waits() const { return player.*access(ActionTask{}) != 0; }
+
+	Player& player;
+};
+
+/// A stair north of the start, a hole west of it and a teleporter between the two. None of them is in the way of
+/// a path, as the open trap 462 is not.
+struct Passages
+{
+	Passages()
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(TELEPORTER + 1);
+		types[STAIR].floorChange = TILESTATE_FLOORCHANGE_NORTH;
+		types[HOLE].group = ITEM_GROUP_GROUND;
+		types[HOLE].floorChange = TILESTATE_FLOORCHANGE_DOWN;
+		if (g_game.map.getTile(stair)) {
+			return;
+		}
+
+		for (const Position& pos : {stair, stairTop, hole, holeBottom, teleporter, teleporterEnd}) {
+			Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
+			tile->internalAddThing(new Item(pos == hole ? HOLE : Walker::GROUND));
+			g_game.map.setTile(pos, tile);
+		}
+		g_game.map.getTile(stair)->internalAddThing(new Item(STAIR));
+		auto forcefield = new Teleport(TELEPORTER);
+		forcefield->setDestPos(teleporterEnd);
+		g_game.map.getTile(teleporter)->internalAddThing(forcefield);
+	}
+
+	static constexpr uint16_t STAIR = 101;
+	static constexpr uint16_t HOLE = 102;
+	static constexpr uint16_t TELEPORTER = 103;
+	const Position stair{100, 99, 7};
+	const Position stairTop{100, 98, 6};
+	const Position hole{99, 100, 7};
+	const Position holeBottom{99, 100, 8};
+	const Position teleporter{99, 99, 7};
+	const Position teleporterEnd{90, 90, 7};
+	/// each of them, and where it takes who gets onto it
+	const std::array<std::pair<Position, Position>, 3> ways{
+	    {{stair, stairTop}, {hole, holeBottom}, {teleporter, teleporterEnd}}};
+};
+
+/// A trap north-east of the start that opens under who gets onto it, as 461 does by its script, and south-west of
+/// the start a ground that is a teleporter by its type alone and takes nobody anywhere, as the carving 3169.
+struct TrapAndCarving
+{
+	TrapAndCarving()
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(CARVING + 1);
+		for (uint16_t id : {TRAP, OPEN_TRAP, CARVING}) {
+			types[id].id = id;
+			types[id].group = ITEM_GROUP_GROUND;
+		}
+		types[OPEN_TRAP].floorChange = TILESTATE_FLOORCHANGE_DOWN;
+		if (Tile* tile = g_game.map.getTile(trap)) {
+			g_game.transformItem(tile->getGround(), TRAP); // an earlier test may have left it open
+			return;
+		}
+
+		for (const Position& pos : {trap, trapBottom, carving}) {
+			Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
+			if (pos == carving) {
+				tile->internalAddThing(new Teleport(CARVING));
+			} else {
+				tile->internalAddThing(new Item(pos == trap ? TRAP : Walker::GROUND));
+			}
+			g_game.map.setTile(pos, tile);
+		}
+
+		// data/movements/scripts/decay.lua
+		auto event = new MoveEvent(nullptr);
+		event->setEventType(MOVE_EVENT_STEP_IN);
+		event->stepFunction = [](Creature*, Item* item, const Position&) -> uint32_t {
+			g_game.transformItem(item, OPEN_TRAP);
+			return 1;
+		};
+		g_moveEvents->addItemId(event, TRAP);
+		g_moveEvents->registerLuaEvent(event);
+		g_moveEvents->clearItemIdRange(event);
+	}
+
+	bool isOpen() const { return g_game.map.getTile(trap)->getGround()->getID() == OPEN_TRAP; }
+
+	static constexpr uint16_t TRAP = 104;
+	static constexpr uint16_t OPEN_TRAP = 105;
+	static constexpr uint16_t CARVING = 106;
+	const Position trap{101, 99, 7};
+	const Position trapBottom{101, 99, 8};
+	const Position carving{99, 101, 7};
 };
 
 struct ClassicWalker : Walker
@@ -250,4 +386,173 @@ BOOST_FIXTURE_TEST_CASE(test_modern_push_holds_the_next_step, ModernWalker)
 	BOOST_TEST(player.getWalkDelay() > 450);
 	push(east, start, other.player);
 	BOOST_TEST(player.getPosition() == east);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_happens_at_once_every_time, ClassicWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	other.player.*access(IdleTime{}) = 60000;
+	standStill();
+	pusher.drag(start, east);
+	BOOST_REQUIRE(player.getPosition() == east);
+	pusher.drag(east, start);
+	BOOST_REQUIRE(player.getPosition() == start);
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(!pusher.waits());
+	BOOST_TEST(other.player.getIdleTime() == 0); // who pushes is not idle
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_does_not_wait_for_the_pusher, ClassicWalker)
+{
+	Pusher other{southEast};
+	other.player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+	standStill();
+	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == east);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_at_once_is_still_checked, ClassicWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, southEast); // no room: the pusher stands there
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(!pusher.waits()); // refused at once, not put off
+	step(east);
+	pusher.drag(east, start); // not pushable before the step is over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(!pusher.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_still_waits_for_the_pusher, ClassicWalker)
+{
+	Pusher other{upstairs};
+	Online pusher{other.player, 1};
+	other.player.setNextAction(OTSYS_TIME() + 1000);
+	standStill();
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(pusher.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step_only, ClassicWalker)
+{
+	Online self{player, 1};
+	player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item
+	standStill();
+	self.drag(start, east);
+	BOOST_REQUIRE(player.getPosition() == east);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	self.drag(east, start); // the step to the east is not over
+	BOOST_TEST(player.getPosition() == east);
+	BOOST_TEST(self.waits()); // how long is not checked: the player keeps only the id of what waits
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, ModernWalker)
+{
+	Pusher other{southEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, east);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(pusher.waits());
+
+	other.player.setNextAction(OTSYS_TIME() + 1000);
+	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_ends_on_no_stair_hole_or_teleporter, ClassicWalker)
+{
+	Passages passages;
+	Pusher other{southEast};
+	for (const auto& [way, end] : passages.ways) {
+		teleport(start);
+		standStill();
+		push(start, way, other.player);
+		BOOST_TEST(player.getPosition() == start);
+	}
+}
+
+// On the map every stair is also in the way of a path, and that has an answer of its own.
+BOOST_FIXTURE_TEST_CASE(test_classic_pusher_is_told_it_is_not_possible, ClassicWalker)
+{
+	Passages passages;
+	auto session = std::make_shared<ProtocolGame>(nullptr);
+	Pusher other{southEast, session};
+	Tile* stair = g_game.map.getTile(passages.stair);
+	stair->setFlag(TILESTATE_BLOCKPATH);
+	standStill();
+	push(start, passages.stair, other.player);
+	stair->resetFlag(TILESTATE_BLOCKPATH);
+	BOOST_TEST(player.getPosition() == start);
+
+	const auto& out = session->getCurrentBuffer();
+	BOOST_REQUIRE(out);
+	const std::string told{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+	BOOST_TEST(told.find("Sorry, not possible.") != std::string::npos);
+	BOOST_TEST(told.find("There is not enough room.") == std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_goes_through, ClassicWalker)
+{
+	Passages passages;
+	for (const auto& [way, end] : passages.ways) {
+		teleport(start);
+		standStill();
+		push(start, way, player);
+		BOOST_TEST(player.getPosition() == end);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_goes_through, ModernWalker)
+{
+	Passages passages;
+	Pusher other{southEast};
+	for (const auto& [way, end] : passages.ways) {
+		teleport(start);
+		standStill();
+		push(start, way, other.player);
+		BOOST_TEST(player.getPosition() == end);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_onto_a_trap_ends_on_it, ClassicWalker)
+{
+	TrapAndCarving world;
+	Pusher other{southEast};
+	standStill();
+	push(start, world.trap, other.player);
+	BOOST_TEST(world.isOpen());
+	BOOST_TEST(player.getPosition() == world.trap); // it opened under him and he did not fall
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_onto_a_trap_falls, ClassicWalker)
+{
+	TrapAndCarving world;
+	standStill();
+	push(start, world.trap, player);
+	BOOST_TEST(player.getPosition() == world.trapBottom);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_push_onto_a_trap_falls, ModernWalker)
+{
+	TrapAndCarving world;
+	Pusher other{southEast};
+	standStill();
+	push(start, world.trap, other.player);
+	BOOST_TEST(player.getPosition() == world.trapBottom);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_push_onto_a_ground_of_type_teleporter_goes_there, ClassicWalker)
+{
+	TrapAndCarving world;
+	Pusher other{southEast};
+	standStill();
+	BOOST_REQUIRE(g_game.map.getTile(world.carving)->hasFlag(TILESTATE_TELEPORT));
+	push(start, world.carving, other.player);
+	BOOST_TEST(player.getPosition() == world.carving);
 }

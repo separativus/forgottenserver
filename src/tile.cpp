@@ -163,6 +163,27 @@ MagicField* Tile::getFieldItem() const
 	return mapField;
 }
 
+std::vector<MagicField*> Tile::getFieldItems() const
+{
+	std::vector<MagicField*> fields;
+	if (!hasFlag(TILESTATE_MAGICFIELD)) {
+		return fields;
+	}
+
+	if (ground && ground->getMagicField()) {
+		fields.push_back(ground->getMagicField());
+	}
+
+	if (const TileItemVector* items = getItemList()) {
+		for (Item* item : *items) {
+			if (MagicField* field = item->getMagicField()) {
+				fields.push_back(field);
+			}
+		}
+	}
+	return fields;
+}
+
 TrashHolder* Tile::getTrashHolder() const
 {
 	if (!hasFlag(TILESTATE_TRASHHOLDER)) {
@@ -553,25 +574,26 @@ ReturnValue Tile::queryAdd(int32_t, const Thing& thing, uint32_t, uint32_t flags
 				}
 			}
 
-			MagicField* field = getFieldItem();
-			if (!field || field->isBlocking() || field->getDamage() == 0) {
-				return RETURNVALUE_NOERROR;
-			}
+			for (const MagicField* field : getFieldItems()) {
+				if (field->isBlocking() || field->getDamage() == 0) {
+					continue;
+				}
 
-			CombatType_t combatType = field->getCombatType();
+				CombatType_t combatType = field->getCombatType();
 
-			// There is 3 options for a monster to enter a magic field
-			// 1) Monster is immune
-			if (!monster->isImmune(combatType)) {
-				// 1) Monster is able to walk over field type
-				// 2) Being attacked while random stepping will make it ignore
-				// field damages
-				if (hasBitSet(FLAG_IGNOREFIELDDAMAGE, flags)) {
-					if (!(monster->canWalkOnFieldType(combatType) || monster->isIgnoringFieldDamage())) {
+				// There is 3 options for a monster to enter a magic field
+				// 1) Monster is immune
+				if (!monster->isImmune(combatType)) {
+					// 1) Monster is able to walk over field type
+					// 2) Being attacked while random stepping will make it ignore
+					// field damages
+					if (hasBitSet(FLAG_IGNOREFIELDDAMAGE, flags)) {
+						if (!(monster->canWalkOnFieldType(combatType) || monster->isIgnoringFieldDamage())) {
+							return RETURNVALUE_NOTPOSSIBLE;
+						}
+					} else {
 						return RETURNVALUE_NOTPOSSIBLE;
 					}
-				} else {
-					return RETURNVALUE_NOTPOSSIBLE;
 				}
 			}
 
@@ -589,7 +611,7 @@ ReturnValue Tile::queryAdd(int32_t, const Thing& thing, uint32_t, uint32_t flags
 				}
 			}
 
-			if (MagicField* field = getFieldItem()) {
+			for (const MagicField* field : getFieldItems()) {
 				if (field->getDamage() != 0 && hasBitSet(FLAG_PATHFINDING, flags) &&
 				    !hasBitSet(FLAG_IGNOREFIELDDAMAGE, flags)) {
 					return RETURNVALUE_NOTPOSSIBLE;
@@ -943,12 +965,11 @@ void Tile::addThing(int32_t, Thing* thing)
 					     it != end; ++it) {
 						MagicField* oldField = (*it)->getMagicField();
 						if (oldField) {
-							if (oldField->isReplaceable()) {
-								if (oldField->isLoadedFromMap()) {
-									// it stays under the new one, as on the old server (tf.com.pl tile.cpp:445)
-									break;
-								}
-
+							if (oldField->isLoadedFromMap()) {
+								// it stays under the new one, also if it cannot be replaced, as on the old server
+								// (tf.com.pl tile.cpp:445, game.cpp:365)
+								break;
+							} else if (oldField->isReplaceable()) {
 								removeThing(oldField, 1);
 
 								oldField->setParent(nullptr);

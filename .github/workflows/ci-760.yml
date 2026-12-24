@@ -77,7 +77,7 @@ jobs:
         # -i is load-bearing — without it docker never attaches stdin and the
         # container would run an empty script and pass silently.
         run: |
-          docker run --rm -i -v "$PWD:/w" -w /w hydra.registry.com/mirror/docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -s <<'EOF'
+          docker run --rm -i -v "$PWD:/w" -w /w hydra.registry.com/mirror/docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -s <<'EOF'
           apk add --no-cache luajit >/dev/null 2>&1 || { echo "no luajit" >&2; exit 3; }
           # Read the list line by line: data/npc/scripts has file names with
           # spaces in them ("The Oracle.lua"), which word splitting would tear
