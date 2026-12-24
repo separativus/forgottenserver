@@ -919,11 +919,6 @@ int_fast32_t AStarNodes::getTileWalkCost(const Creature& creature, const Tile* t
 		cost += MAP_NORMALWALKCOST * 3;
 	}
 
-	// under the classic rules a field costs a monster's path nothing
-	if (!tfs::walk::getRules().fieldsHoldBack) {
-		return cost;
-	}
-
 	for (const MagicField* field : tile->getFieldItems()) {
 		CombatType_t combatType = field->getCombatType();
 		const Monster* monster = creature.getMonster();

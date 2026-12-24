@@ -45,14 +45,9 @@ namespace {
 // FIXY branch). Only staff with accessremote could drag a monster or an NPC
 // from afar; here nobody can. Who dragged himself waited for one step time in
 // every direction (protocol76.cpp:1491-1492, Protocol::sleepTillMove,
-// protocol.cpp:55-68). No field kept a monster off a tile: a tile was asked for
-// a stair, a hole, a teleporter, a protection zone, solid things and creatures
-// only (Tile::isBlocking, tile.cpp:18-116; Monster::canMoveTo,
-// monster.cpp:1407-1412; Creature::canMovedTo, creature.cpp:290-298), and the
-// path search counted no cost (Map::getPathTo, map.cpp:542-627).
-constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false, false};
-constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true,
-                            true};
+// protocol.cpp:55-68).
+constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true};
 
 } // namespace
 
