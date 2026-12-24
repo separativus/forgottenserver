@@ -36,9 +36,12 @@ namespace {
 // ladders, ropes, scripts and being pushed cost no time. A push happened when
 // the packet came and asked its pusher for no time (protocol76.cpp:1495,
 // Game::onPrepareMoveCreature, game.cpp:1828-1892); only who dragged himself
-// finished his step first (protocol76.cpp:1491-1492).
-constexpr Rules classicRules{true, 2, 900, 1000, false, false, false};
-constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true};
+// finished his step first (protocol76.cpp:1491-1492). Nobody was dragged by
+// somebody else onto a tile that changes the floor or onto a teleporter
+// (game.cpp:1871-1878); who dragged himself there went through, and a pitfall
+// opened only under who moved himself (game.cpp:3374-3416).
+constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true};
 
 } // namespace
 

@@ -730,7 +730,12 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 	}
 
 	if (player != movingCreature) {
-		if (toTile->hasFlag(TILESTATE_BLOCKPATH)) {
+		if (!tfs::walk::getRules().pushTakesStairs &&
+		    (toTile->hasFlag(TILESTATE_FLOORCHANGE) || toTile->getTeleportItem())) {
+			// under the classic rules nobody is dragged up or down a floor or through a teleporter
+			player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+			return;
+		} else if (toTile->hasFlag(TILESTATE_BLOCKPATH)) {
 			player->sendCancelMessage(RETURNVALUE_NOTENOUGHROOM);
 			return;
 		} else if ((movingCreature->getZone() == ZONE_PROTECTION && !toTile->hasFlag(TILESTATE_PROTECTIONZONE)) ||
@@ -761,7 +766,18 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 
 	const uint64_t lastStep = movingCreature->lastStep;
 	const uint32_t lastStepCost = movingCreature->lastStepCost;
-	ReturnValue ret = internalMoveCreature(*movingCreature, *toTile);
+	ReturnValue ret;
+	if (player != movingCreature && !tfs::walk::getRules().pushTakesStairs) {
+		// under the classic rules who is dragged by somebody else stays on the tile he is put on, also when a
+		// trap opens under him
+		ret = movingCreature->hasCondition(CONDITION_ROOT) ? RETURNVALUE_NOTPOSSIBLE
+		                                                   : toTile->queryAdd(0, *movingCreature, 1, 0);
+		if (ret == RETURNVALUE_NOERROR) {
+			map.moveCreature(*movingCreature, *toTile);
+		}
+	} else {
+		ret = internalMoveCreature(*movingCreature, *toTile);
+	}
 	// who moves himself by mouse makes a step
 	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
 		movingCreature->lastStep = lastStep;
