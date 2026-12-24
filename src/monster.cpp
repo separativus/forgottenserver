@@ -1802,15 +1802,6 @@ bool Monster::canWalkTo(Position pos, Direction direction) const
 		Tile* tile = g_game.map.getTile(pos);
 		if (tile && !tile->getTopVisibleCreature(this) &&
 		    tile->queryAdd(0, *this, 1, FLAG_PATHFINDING) == RETURNVALUE_NOERROR) {
-			// With nobody to walk to, the old server's monster stood still (tf.com.pl monster.cpp:271-306): it
-			// wanders into no field that hurts it, also where the tile holds no monster back.
-			if (!followCreature) {
-				for (const MagicField* field : tile->getFieldItems()) {
-					if (!field->isBlocking() && field->getDamage() != 0 && !isImmune(field->getCombatType())) {
-						return false;
-					}
-				}
-			}
 			return true;
 		}
 	}
