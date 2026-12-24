@@ -919,12 +919,13 @@ int_fast32_t AStarNodes::getTileWalkCost(const Creature& creature, const Tile* t
 		cost += MAP_NORMALWALKCOST * 3;
 	}
 
-	if (const MagicField* field = tile->getFieldItem()) {
+	for (const MagicField* field : tile->getFieldItems()) {
 		CombatType_t combatType = field->getCombatType();
 		const Monster* monster = creature.getMonster();
 		if (!creature.isImmune(combatType) && !creature.hasCondition(Combat::DamageToConditionType(combatType)) &&
 		    (monster && !monster->canWalkOnFieldType(combatType))) {
 			cost += MAP_NORMALWALKCOST * 18;
+			break;
 		}
 	}
 	return cost;

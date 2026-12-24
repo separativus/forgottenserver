@@ -136,6 +136,8 @@ public:
 	bool isPushable() const override final { return false; }
 
 	MagicField* getFieldItem() const;
+	// every field of the tile from the top down: a thrown one lies on those of the map, and each hurts
+	std::vector<MagicField*> getFieldItems() const;
 	Teleport* getTeleportItem() const;
 	TrashHolder* getTrashHolder() const;
 	Mailbox* getMailbox() const;

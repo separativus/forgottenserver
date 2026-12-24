@@ -37,7 +37,9 @@ constexpr uint16_t TRAP = 102; // no field, changes after ten seconds, with "map
 constexpr uint16_t CORPSE = 103; // the same without it
 constexpr uint16_t WATER = 104;  // a ground that changes back
 constexpr uint16_t CHEST = 105;
-constexpr uint16_t ETERNAL_FIRE = 106; // "replaceable" 0
+constexpr uint16_t ETERNAL_FIRE = 106; // "replaceable" 0: 30 on stepping in, then 10 x 5
+constexpr uint16_t POISON = 107;       // burns down like the fire
+constexpr uint16_t SMOKE = 108;        // the same, and hurts nobody
 
 struct World
 {
@@ -45,23 +47,23 @@ struct World
 	{
 		auto& types = Item::items.*access(ItemTypes{});
 		types.clear();
-		types.resize(ETERNAL_FIRE + 1);
-		for (uint16_t id : {GROUND, FIRE, TRAP, CORPSE, WATER, CHEST, ETERNAL_FIRE}) {
+		types.resize(SMOKE + 1);
+		for (uint16_t id : {GROUND, FIRE, TRAP, CORPSE, WATER, CHEST, ETERNAL_FIRE, POISON, SMOKE}) {
 			types[id].id = id;
 		}
 		types[GROUND].group = types[WATER].group = ITEM_GROUP_GROUND;
 
-		types[FIRE].type = ITEM_TYPE_MAGICFIELD;
-		types[FIRE].decayTo = 0;
-		types[FIRE].decayTimeMin = types[FIRE].decayTimeMax = 120;
-		types[FIRE].combatType = COMBAT_FIREDAMAGE;
-		types[FIRE].conditionDamage.reset(new ConditionDamage(CONDITIONID_COMBAT, CONDITION_FIRE));
-		types[FIRE].conditionDamage->addDamage(10, 4000, -10);
-		types[FIRE].conditionDamage->setInitDamage(-20);
-		types[FIRE].conditionDamage->setParam(CONDITION_PARAM_FIELD, 1);
+		for (uint16_t id : {FIRE, POISON, SMOKE}) {
+			types[id].type = ITEM_TYPE_MAGICFIELD;
+			types[id].decayTo = 0;
+			types[id].decayTimeMin = types[id].decayTimeMax = 120;
+		}
+		addDamage(FIRE, COMBAT_FIREDAMAGE, CONDITION_FIRE, 20, 10);
+		addDamage(POISON, COMBAT_EARTHDAMAGE, CONDITION_POISON, 20, 10);
 
 		types[ETERNAL_FIRE].type = ITEM_TYPE_MAGICFIELD;
 		types[ETERNAL_FIRE].replaceable = false;
+		addDamage(ETERNAL_FIRE, COMBAT_FIREDAMAGE, CONDITION_FIRE, 30, 5);
 
 		for (uint16_t id : {TRAP, CORPSE, WATER}) {
 			types[id].decayTo = 0;
@@ -73,7 +75,31 @@ struct World
 
 		if (!g_moveEvents) {
 			g_moveEvents = new MoveEvents();
+			// what movements.xml asks for with onStepInField and onAddField
+			for (uint16_t id : {FIRE, ETERNAL_FIRE, POISON, SMOKE}) {
+				for (MoveEvent_t eventType : {MOVE_EVENT_STEP_IN, MOVE_EVENT_ADD_ITEM}) {
+					auto event = new MoveEvent(nullptr);
+					event->setEventType(eventType);
+					event->stepFunction = MoveEvent::StepInField;
+					event->moveFunction = MoveEvent::AddItemField;
+					g_moveEvents->addItemId(event, id);
+					g_moveEvents->registerLuaEvent(event);
+					g_moveEvents->clearItemIdRange(event);
+				}
+			}
 		}
+	}
+
+	// the first hit on stepping in, then ten hits, one every four seconds
+	static void addDamage(uint16_t id, CombatType_t combatType, ConditionType_t conditionType, int32_t firstHit,
+	                      int32_t hit)
+	{
+		ItemType& it = (Item::items.*access(ItemTypes{}))[id];
+		it.combatType = combatType;
+		it.conditionDamage.reset(new ConditionDamage(CONDITIONID_COMBAT, conditionType));
+		it.conditionDamage->addDamage(10, 4000, -hit);
+		it.conditionDamage->setInitDamage(-firstHit);
+		it.conditionDamage->setParam(CONDITION_PARAM_FIELD, 1);
 	}
 
 	// A map with one tile at 10,10,7 that holds the ground and the item. The item is a node of the tile or, the short
@@ -117,12 +143,33 @@ struct World
 	Tile* tile() { return map.getTile(10, 10, 7); }
 
 	// what a spell does with its field
-	Item* throwField()
+	Item* throwField(uint16_t id = FIRE)
 	{
-		Item* field = Item::CreateItem(FIRE);
+		Item* field = Item::CreateItem(id);
 		BOOST_REQUIRE(g_game.internalAddItem(tile(), field) == RETURNVALUE_NOERROR);
 		g_game.startDecay(field);
 		return field;
+	}
+
+	// a monster with 1000 hit points
+	static Monster* spawn(MonsterType& type = *new MonsterType())
+	{
+		if (!g_events) {
+			g_events = new Events();
+		}
+		type.info.health = type.info.healthMax = 1000;
+		Monster* monster = new Monster(&type);
+		monster->incrementReferenceCounter();
+		return monster;
+	}
+
+	static int32_t lostIn(Creature& creature, int32_t milliseconds)
+	{
+		int32_t before = creature.getHealth();
+		for (int32_t i = 0; i < milliseconds; i += EVENT_CREATURE_THINK_INTERVAL) {
+			creature.executeConditions(EVENT_CREATURE_THINK_INTERVAL);
+		}
+		return before - creature.getHealth();
 	}
 
 	Map map;
@@ -231,12 +278,167 @@ BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_leaves_the_field_of_the_map_under_it
 	BOOST_TEST(drawn->getDecaying() == DECAYING_FALSE);
 }
 
-BOOST_FIXTURE_TEST_CASE(test_a_field_that_cannot_be_replaced_still_takes_no_other, World)
+BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_lies_on_a_permanent_field_of_the_map, World)
 {
 	Item* drawn = load(ETERNAL_FIRE, true);
-	throwField();
+	Item* thrown = throwField();
+	BOOST_TEST(tile()->getItemList()->size() == 2);
+	BOOST_TEST(tile()->getTopDownItem() == thrown);
+	BOOST_TEST(tile()->getFieldItem() == thrown);
+	BOOST_TEST(thrown->getDecaying() == DECAYING_TRUE);
+
+	Item* second = throwField(); // replaces the first
+	BOOST_TEST(thrown->isRemoved());
+	BOOST_TEST(tile()->getItemList()->size() == 2);
+	BOOST_TEST(tile()->getTopDownItem() == second);
+
+	BOOST_REQUIRE(g_game.internalRemoveItem(second) == RETURNVALUE_NOERROR);
 	BOOST_TEST(tile()->getItemList()->size() == 1);
-	BOOST_TEST(tile()->getTopDownItem() == drawn);
+	BOOST_TEST(tile()->getFieldItem() == drawn);
+	BOOST_TEST(drawn->getDecaying() == DECAYING_FALSE);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_a_permanent_field_made_in_the_game_still_takes_no_other, World)
+{
+	load(CORPSE, true);
+	Item* made = Item::CreateItem(ETERNAL_FIRE);
+	BOOST_REQUIRE(g_game.internalAddItem(tile(), made) == RETURNVALUE_NOERROR);
+	throwField();
+	BOOST_TEST(tile()->getItemList()->size() == 2);
+	BOOST_TEST(tile()->getTopDownItem() == made);
+}
+
+// The old server hurt by the item ids of the tile, then by its thrown field (tf.com.pl game.cpp:3536-3593).
+BOOST_FIXTURE_TEST_CASE(test_a_step_onto_both_is_hurt_by_the_field_of_the_map_and_then_by_the_thrown_one, World)
+{
+	Monster* monster = spawn();
+	load(ETERNAL_FIRE, true);
+	throwField();
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(monster->getHealth() == 1000 - 30 - 20);
+	// the burn that runs on is the one of the field that hurt last
+	BOOST_TEST(lostIn(*monster, 10 * 4000) == 10 * 10);
+}
+
+// Only a thrown field waits: two fields of the map hurt in the order they lie, the upper one first.
+BOOST_FIXTURE_TEST_CASE(test_a_step_onto_two_fields_of_the_map_is_hurt_by_the_upper_one_first, World)
+{
+	Monster* monster = spawn();
+	load(ETERNAL_FIRE, true);
+	Item* upper = Item::CreateItem(FIRE); // as the map loader lays a second item of the tile
+	tile()->internalAddThing(upper);
+	upper->setLoadedFromMap(true);
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(monster->getHealth() == 1000 - 20 - 30);
+	BOOST_TEST(lostIn(*monster, 10 * 4000) == 10 * 5);
+}
+
+// With no field of the map under it, the thrown field hurts where it lies: before the script of the item under it.
+BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_alone_hurts_once_and_before_what_lies_under_it, World)
+{
+	static Item* thrown;
+	auto event = new MoveEvent(nullptr);
+	event->setEventType(MOVE_EVENT_STEP_IN);
+	event->stepFunction = [](Creature*, Item*, const Position&) -> uint32_t {
+		return g_game.internalRemoveItem(thrown) == RETURNVALUE_NOERROR;
+	};
+	g_moveEvents->addActionId(event, 1001);
+	g_moveEvents->registerLuaEvent(event);
+	g_moveEvents->clearActionIdRange(event);
+
+	Monster* monster = spawn();
+	load(CORPSE, true)->setActionId(1001);
+	thrown = throwField();
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(thrown->isRemoved());
+	BOOST_TEST(monster->getHealth() == 1000 - 20);
+}
+
+// A script of the tile can take the thrown field away before its turn.
+BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_that_is_gone_before_its_turn_hurts_nobody, World)
+{
+	static Item* thrown;
+	auto event = new MoveEvent(nullptr);
+	event->setEventType(MOVE_EVENT_STEP_IN);
+	event->stepFunction = [](Creature*, Item*, const Position&) -> uint32_t {
+		return g_game.internalRemoveItem(thrown) == RETURNVALUE_NOERROR;
+	};
+	g_moveEvents->addActionId(event, 1000);
+	g_moveEvents->registerLuaEvent(event);
+	g_moveEvents->clearActionIdRange(event);
+
+	Monster* monster = spawn();
+	load(ETERNAL_FIRE, true)->setActionId(1000);
+	thrown = throwField();
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(thrown->isRemoved());
+	BOOST_TEST(monster->getHealth() == 1000);
+}
+
+// Nobody steps: the field of the map does not hurt again.
+BOOST_FIXTURE_TEST_CASE(test_a_field_thrown_under_a_creature_on_a_permanent_field_hurts_it, World)
+{
+	Monster* monster = spawn();
+	load(ETERNAL_FIRE, true);
+	tile()->internalAddThing(monster);
+	throwField();
+	BOOST_TEST(monster->getHealth() == 1000 - 20);
+}
+
+// Each case in a world of its own: a second load would lay its items onto the tile of the first.
+BOOST_AUTO_TEST_CASE(test_a_monster_keeps_off_a_tile_where_one_of_the_fields_hurts_it)
+{
+	for (uint16_t drawn : {CORPSE, FIRE, ETERNAL_FIRE}) {
+		// neither thrown field hurts the monster: it is immune to poison, and smoke hurts nobody
+		for (uint16_t thrown : {POISON, SMOKE}) {
+			World world;
+			MonsterType& type = *new MonsterType();
+			type.info.damageImmunities = COMBAT_EARTHDAMAGE;
+			type.info.canWalkOnFire = false;
+			Monster* monster = World::spawn(type);
+
+			world.load(drawn, true);
+			world.throwField(thrown);
+			const bool burns = drawn != CORPSE;
+			BOOST_TEST(world.tile()->queryAdd(0, *monster, 1, 0) ==
+			           (burns ? RETURNVALUE_NOTPOSSIBLE : RETURNVALUE_NOERROR));
+			BOOST_TEST(AStarNodes::getTileWalkCost(*monster, world.tile()) == (burns ? MAP_NORMALWALKCOST * 18 : 0));
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_two_fields_that_hurt_a_monster_cost_its_path_no_more_than_one, World)
+{
+	MonsterType& type = *new MonsterType();
+	type.info.canWalkOnFire = type.info.canWalkOnPoison = false;
+	Monster* monster = spawn(type);
+
+	load(ETERNAL_FIRE, true);
+	throwField(POISON);
+	BOOST_TEST(AStarNodes::getTileWalkCost(*monster, tile()) == MAP_NORMALWALKCOST * 18);
+}
+
+BOOST_AUTO_TEST_CASE(test_a_player_is_led_around_a_field_of_the_map_under_a_harmless_one)
+{
+	for (uint16_t drawn : {CORPSE, FIRE, ETERNAL_FIRE}) {
+		World world;
+		Group group{};
+		Player player{nullptr};
+		player.setGroup(&group);
+
+		world.load(drawn, true);
+		world.throwField(SMOKE);
+		BOOST_TEST(world.tile()->queryAdd(0, player, 1, FLAG_PATHFINDING) ==
+		           (drawn != CORPSE ? RETURNVALUE_NOTPOSSIBLE : RETURNVALUE_NOERROR));
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(test_without_a_field_the_tile_has_none, World)
