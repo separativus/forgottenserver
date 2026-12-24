@@ -75,6 +75,13 @@ struct IsIdle
 };
 template struct PrivateAccess<IsIdle, &Monster::isIdle>;
 
+struct UpdatingPath
+{
+	using type = bool Creature::*;
+	friend type access(UpdatingPath);
+};
+template struct PrivateAccess<UpdatingPath, &Creature::isUpdatingPath>;
+
 struct MapCache
 {
 	using type = void (Creature::*)();
@@ -761,6 +768,26 @@ BOOST_FIXTURE_TEST_CASE(test_classic_monster_without_a_way_to_its_target_steps_i
 {
 	Lair lair;
 	lair.follow(&lair.foe);
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// It has just got a target and the way to it is searched in its next think (Creature::setFollowCreature). The old
+// server searched the way in the same think and took no step before (tf.com.pl monster.cpp:245-296). Here it takes
+// a random step, but into no field that hurts it.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_a_new_target_steps_into_no_field_before_its_way_is_searched,
+                        ClassicWalker)
+{
+	Lair lair;
+	lair.follow(&lair.foe);
+	lair.monster->*access(UpdatingPath{}) = true;
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	// the way is searched and there is none: now no field holds it back
+	lair.monster->*access(UpdatingPath{}) = false;
 	lair.monster->onWalk();
 	BOOST_TEST(lair.monster->getPosition() == lair.fire);
 	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);

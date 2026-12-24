@@ -72,8 +72,8 @@ mapAuthor = "Komic"
 -- diagonally waits one step, not two. No field that hurts keeps a monster from
 -- stepping onto a tile or from being put there: it steps into one also when it
 -- finds no way to its target, steps around it, flees or keeps its distance, and its
--- path counts no cost for one. Only a monster without a target takes no random step
--- into a field that hurts it.
+-- path counts no cost for one. Only a monster without a target, or one whose way to
+-- a new target is not searched yet, takes no random step into a field that hurts it.
 -- Set it to false for clients that use the newer rules: logarithmic step formula in
 -- beats of 50 ms, diagonal steps three times as long, speed up to 1500; a teleport
 -- or a push then holds the next step, and a push waits a second and takes the pushed
