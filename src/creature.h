@@ -71,6 +71,9 @@ struct Rules
 	bool otherMovesHold;  ///< after a teleport or a push the next step waits as after a step
 	bool pushWaits;       ///< a dragged creature moves a second later, and not before its pusher may act again
 	bool pushTakesStairs; ///< a creature dragged by somebody else goes up a stair, down a hole, through a teleporter
+	bool pushWalksThere;  ///< who drags a creature that is not next to him walks to it first
+	bool dragCostsAsWalk; ///< who drags himself diagonally pays for a diagonal step
+	bool fieldsHoldBack;  ///< a field that hurts a monster keeps it off the tile unless it is on a way to a target
 };
 
 const Rules& getRules(bool classic);

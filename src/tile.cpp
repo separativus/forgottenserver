@@ -574,6 +574,11 @@ ReturnValue Tile::queryAdd(int32_t, const Thing& thing, uint32_t, uint32_t flags
 				}
 			}
 
+			// under the classic rules no field keeps a monster off a tile
+			if (!tfs::walk::getRules().fieldsHoldBack) {
+				return RETURNVALUE_NOERROR;
+			}
+
 			for (const MagicField* field : getFieldItems()) {
 				if (field->isBlocking() || field->getDamage() == 0) {
 					continue;

@@ -668,9 +668,13 @@ void Game::playerMoveCreatureByID(uint32_t playerId, uint32_t movingCreatureId, 
 void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Position& movingCreatureOrigPos,
                               Tile* toTile)
 {
-	// under the classic rules only the way to a creature further off waits until the player may act again
-	if ((tfs::walk::getRules().pushWaits || !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) &&
-	    !player->canDoAction()) {
+	if (!tfs::walk::getRules().pushWalksThere && !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
+		// under the classic rules nobody walks to a creature to drag it
+		player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+		return;
+	}
+
+	if (tfs::walk::getRules().pushWaits && !player->canDoAction()) {
 		uint32_t delay = player->getNextActionTime();
 		SchedulerTask* task =
 		    createSchedulerTask(delay, [=, this, playerID = player->getID(), movingCreatureID = movingCreature->getID(),
@@ -782,6 +786,9 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
 		movingCreature->lastStep = lastStep;
 		movingCreature->lastStepCost = lastStepCost;
+	} else if (player == movingCreature && ret == RETURNVALUE_NOERROR && !tfs::walk::getRules().dragCostsAsWalk) {
+		// under the classic rules it costs him one step time in every direction
+		movingCreature->lastStepCost = 1;
 	}
 	if (ret != RETURNVALUE_NOERROR) {
 		player->sendCancelMessage(ret);

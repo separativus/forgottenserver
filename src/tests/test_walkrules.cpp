@@ -2,11 +2,14 @@
 
 #include "../otpch.h"
 
+#include "../combat.h"
 #include "../condition.h"
 #include "../configmanager.h"
 #include "../creature.h"
 #include "../events.h"
 #include "../game.h"
+#include "../monster.h"
+#include "../monsters.h"
 #include "../movement.h"
 #include "../outputmessage.h"
 #include "../player.h"
@@ -44,6 +47,13 @@ struct ActionTask
 };
 template struct PrivateAccess<ActionTask, &Player::actionTaskEvent>;
 
+struct WalkTask
+{
+	using type = SchedulerTask* Player::*;
+	friend type access(WalkTask);
+};
+template struct PrivateAccess<WalkTask, &Player::walkTask>;
+
 struct IdleTime
 {
 	using type = int32_t Player::*;
@@ -57,6 +67,41 @@ struct SessionPlayer
 	friend type access(SessionPlayer);
 };
 template struct PrivateAccess<SessionPlayer, &ProtocolGame::player>;
+
+struct IsIdle
+{
+	using type = bool Monster::*;
+	friend type access(IsIdle);
+};
+template struct PrivateAccess<IsIdle, &Monster::isIdle>;
+
+struct MapCache
+{
+	using type = void (Creature::*)();
+	friend type access(MapCache);
+};
+template struct PrivateAccess<MapCache, &Creature::updateMapCache>;
+
+struct AttackedCreature
+{
+	using type = Creature* Creature::*;
+	friend type access(AttackedCreature);
+};
+template struct PrivateAccess<AttackedCreature, &Creature::attackedCreature>;
+
+struct FollowCreature
+{
+	using type = Creature* Creature::*;
+	friend type access(FollowCreature);
+};
+template struct PrivateAccess<FollowCreature, &Creature::followCreature>;
+
+struct DanceStep
+{
+	using type = bool (Monster::*)(const Position&, Direction&, bool, bool);
+	friend type access(DanceStep);
+};
+template struct PrivateAccess<DanceStep, &Monster::getDanceStep>;
 
 namespace {
 
@@ -78,7 +123,7 @@ struct Walker
 		types[GROUND].id = GROUND;
 		types[GROUND].group = ITEM_GROUP_GROUND;
 		types[GROUND].speed = 150;
-		for (const Position& pos : {start, east, southEast, upstairs}) {
+		for (const Position& pos : {start, east, twoEast, southEast, upstairs}) {
 			if (!g_game.map.getTile(pos)) {
 				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
 				tile->internalAddThing(new Item(GROUND));
@@ -117,6 +162,7 @@ struct Walker
 	static constexpr uint16_t GROUND = 100;
 	const Position start{100, 100, 7};
 	const Position east{101, 100, 7};
+	const Position twoEast{102, 100, 7};
 	const Position southEast{101, 101, 7};
 	const Position upstairs{100, 101, 6};
 	Group group{};
@@ -159,6 +205,8 @@ struct Online
 	void drag(const Position& from, const Position& to) { g_game.playerMoveThing(player.getID(), from, 0, 0, to, 1); }
 	/// The drag has not happened yet: it waits for its time.
 	bool waits() const { return player.*access(ActionTask{}) != 0; }
+	/// He is on his way to the creature: the drag waits for the end of his walk.
+	bool walksThere() const { return player.*access(WalkTask{}) != nullptr; }
 
 	Player& player;
 };
@@ -251,6 +299,90 @@ struct TrapAndCarving
 	const Position trap{101, 99, 7};
 	const Position trapBottom{101, 99, 8};
 	const Position carving{99, 101, 7};
+};
+
+/// A monster in a dead end: the one tile next to it lies east of it and burns, 20 on stepping in. Two tiles north
+/// of it, across a gap, stands whom it fights. As in the datapack, the fire is in the way of a path and the
+/// monster's type walks through fire on a way.
+struct Lair
+{
+	Lair()
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(FIRE + 1);
+		types[FIRE].id = FIRE;
+		types[FIRE].type = ITEM_TYPE_MAGICFIELD;
+		types[FIRE].blockPathFind = true;
+		types[FIRE].combatType = COMBAT_FIREDAMAGE;
+		types[FIRE].conditionDamage.reset(new ConditionDamage(CONDITIONID_COMBAT, CONDITION_FIRE));
+		types[FIRE].conditionDamage->addDamage(10, 4000, -10);
+		types[FIRE].conditionDamage->setInitDamage(-20);
+		types[FIRE].conditionDamage->setParam(CONDITION_PARAM_FIELD, 1);
+
+		if (!g_game.map.getTile(den)) {
+			for (const Position& pos : {den, fire, enemy}) {
+				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
+				tile->internalAddThing(new Item(Walker::GROUND));
+				g_game.map.setTile(pos, tile);
+			}
+			g_game.map.getTile(fire)->internalAddThing(new MagicField(FIRE));
+
+			// what movements.xml asks for with onStepInField
+			auto event = new MoveEvent(nullptr);
+			event->setEventType(MOVE_EVENT_STEP_IN);
+			event->stepFunction = MoveEvent::StepInField;
+			g_moveEvents->addItemId(event, FIRE);
+			g_moveEvents->registerLuaEvent(event);
+			g_moveEvents->clearItemIdRange(event);
+		}
+
+		type.info.health = type.info.healthMax = 1000;
+		type.info.targetDistance = 4;
+		monster = new Monster(&type);
+		monster->incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(den, monster, false, true));
+		(monster->*access(MapCache{}))(); // it has looked around, as when it appears
+		monster->*access(IsIdle{}) = false; // awake, as when a player is in sight
+		foe.setParent(g_game.map.getTile(enemy));
+	}
+	~Lair()
+	{
+		follow(nullptr);
+		g_game.map.getQTNode(monster->getPosition().x, monster->getPosition().y)->removeCreature(monster);
+		monster->getTile()->removeThing(monster, 0);
+	}
+
+	/// Whom it walks to: its target, to whom it has found no way, or nobody.
+	void follow(Creature* creature) { monster->*access(FollowCreature{}) = creature; }
+
+	/// The step that keeps it at the same distance from whom it attacks, DIRECTION_NONE if there is none.
+	Direction stepAroundTheTarget()
+	{
+		monster->*access(AttackedCreature{}) = &foe;
+		follow(&foe);
+		Direction dir = DIRECTION_NONE;
+		(monster->*access(DanceStep{}))(den, dir, true, true);
+		monster->*access(AttackedCreature{}) = nullptr;
+		follow(nullptr);
+		return dir;
+	}
+	/// The step away from its target: it flees, or it is closer than the four tiles it keeps.
+	Direction stepAway(bool flee)
+	{
+		follow(&foe);
+		Direction dir = DIRECTION_NONE;
+		monster->getDistanceStep(enemy, dir, flee);
+		follow(nullptr);
+		return dir;
+	}
+
+	static constexpr uint16_t FIRE = 107;
+	const Position den{150, 150, 7};
+	const Position fire{151, 150, 7};
+	const Position enemy{150, 148, 7};
+	MonsterType& type = *new MonsterType();
+	Monster* monster;
+	Player foe{nullptr};
 };
 
 struct ClassicWalker : Walker
@@ -427,15 +559,26 @@ BOOST_FIXTURE_TEST_CASE(test_classic_push_at_once_is_still_checked, ClassicWalke
 	BOOST_TEST(!pusher.waits());
 }
 
-BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_still_waits_for_the_pusher, ClassicWalker)
+BOOST_FIXTURE_TEST_CASE(test_classic_drag_from_a_distance_is_refused_at_once, ClassicWalker)
 {
-	Pusher other{upstairs};
-	Online pusher{other.player, 1};
-	other.player.setNextAction(OTSYS_TIME() + 1000);
-	standStill();
-	pusher.drag(start, east);
-	BOOST_TEST(player.getPosition() == start);
-	BOOST_TEST(pusher.waits());
+	// two tiles off, and one tile off on another floor
+	for (const Position& pos : {twoEast, upstairs}) {
+		auto session = std::make_shared<ProtocolGame>(nullptr);
+		Pusher other{pos, session};
+		Online pusher{other.player, 1};
+		standStill();
+		pusher.drag(start, east);
+		BOOST_TEST(!pusher.walksThere());
+		other.player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+		pusher.drag(start, east);
+		BOOST_TEST(!pusher.waits());
+		BOOST_TEST(player.getPosition() == start);
+
+		const auto& out = session->getCurrentBuffer();
+		BOOST_REQUIRE(out);
+		const std::string told{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+		BOOST_TEST(told.find("You are too far away.") != std::string::npos);
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step_only, ClassicWalker)
@@ -451,6 +594,46 @@ BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_waits_for_his_step
 	BOOST_TEST(self.waits()); // how long is not checked: the player keeps only the id of what waits
 }
 
+BOOST_FIXTURE_TEST_CASE(test_classic_player_who_drags_himself_diagonally_waits_one_step, ClassicWalker)
+{
+	Online self{player, 1};
+	standStill();
+	self.drag(start, southEast);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 600);
+	BOOST_TEST(player.getWalkDelay() <= 681);
+}
+
+// A step by keyboard and a step of a walk the server makes are one and the same move (Creature::onWalk).
+BOOST_FIXTURE_TEST_CASE(test_classic_diagonal_step_that_is_walked_still_costs_two, ClassicWalker)
+{
+	standStill();
+	BOOST_REQUIRE(g_game.internalMoveCreature(&player, DIRECTION_SOUTHEAST, FLAG_IGNOREFIELDDAMAGE) ==
+	              RETURNVALUE_NOERROR);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 1300);
+	BOOST_TEST(player.getWalkDelay() <= 1362);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_self_drag_that_fails_changes_no_step, ClassicWalker)
+{
+	Pusher other{east};
+	step(southEast); // diagonal: two steps
+	standStill();
+	push(southEast, east, player); // no room: somebody stands there
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getEventStepTicks() == 1362); // what the step before cost still counts
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_player_who_drags_himself_diagonally_waits_a_diagonal_step, ModernWalker)
+{
+	standStill();
+	push(start, southEast, player);
+	BOOST_REQUIRE(player.getPosition() == southEast);
+	BOOST_TEST(player.getWalkDelay() > 1550);
+	BOOST_TEST(player.getWalkDelay() <= 1650);
+}
+
 BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, ModernWalker)
 {
 	Pusher other{southEast};
@@ -462,6 +645,22 @@ BOOST_FIXTURE_TEST_CASE(test_modern_push_waits_a_second_and_for_the_pusher, Mode
 
 	other.player.setNextAction(OTSYS_TIME() + 1000);
 	push(start, east, other.player);
+	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_drag_from_a_distance_walks_there_first, ModernWalker)
+{
+	Pusher other{twoEast};
+	Online pusher{other.player, 1};
+	standStill();
+	pusher.drag(start, southEast);
+	BOOST_TEST(pusher.walksThere());
+	other.player.onWalkComplete(); // he has arrived: the drag waits for its time now
+
+	other.player.setNextAction(OTSYS_TIME() + 1000); // and he does not set out before he may act again
+	pusher.drag(start, southEast);
+	BOOST_TEST(pusher.waits());
+	BOOST_TEST(!pusher.walksThere());
 	BOOST_TEST(player.getPosition() == start);
 }
 
@@ -555,4 +754,58 @@ BOOST_FIXTURE_TEST_CASE(test_classic_push_onto_a_ground_of_type_teleporter_goes_
 	BOOST_REQUIRE(g_game.map.getTile(world.carving)->hasFlag(TILESTATE_TELEPORT));
 	push(start, world.carving, other.player);
 	BOOST_TEST(player.getPosition() == world.carving);
+}
+
+// It has a target and no way to it: Monster::getNextStep picks any tile next to it.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_without_a_way_to_its_target_steps_into_a_field_and_is_hurt, ClassicWalker)
+{
+	Lair lair;
+	lair.follow(&lair.foe);
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// Without a target the old server's monster stood still (tf.com.pl monster.cpp:271-306). Here it wanders, but into
+// no field that hurts it.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_without_a_target_wanders_into_no_field_that_hurts_it, ClassicWalker)
+{
+	Lair lair;
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	// fire does not hurt this one
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_around_its_target_into_a_field, ClassicWalker)
+{
+	Lair lair;
+	BOOST_TEST(lair.stepAroundTheTarget() == DIRECTION_EAST);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_flees_and_keeps_its_distance_into_a_field, ClassicWalker)
+{
+	Lair lair;
+	BOOST_TEST(lair.stepAway(true) == DIRECTION_EAST);
+	BOOST_TEST(lair.stepAway(false) == DIRECTION_EAST);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_takes_no_step_into_a_field_without_a_way, ModernWalker)
+{
+	Lair lair;
+	BOOST_TEST(lair.stepAroundTheTarget() == DIRECTION_NONE);
+	BOOST_TEST(lair.stepAway(true) == DIRECTION_NONE);
+	BOOST_TEST(lair.stepAway(false) == DIRECTION_NONE);
+	// with a target it finds no way to, and without one
+	for (Creature* target : std::initializer_list<Creature*>{&lair.foe, nullptr}) {
+		lair.follow(target);
+		lair.monster->onWalk();
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+		BOOST_TEST(lair.monster->getHealth() == 1000);
+	}
 }
