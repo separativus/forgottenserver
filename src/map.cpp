@@ -183,7 +183,9 @@ bool Map::placeCreature(const Position& centerPos, Creature* creature, bool exte
 	if (tile) {
 		placeInPZ = tile->hasFlag(TILESTATE_PROTECTIONZONE);
 		ReturnValue ret = tile->queryAdd(0, *creature, 1, FLAG_IGNOREBLOCKITEM);
-		foundTile = forceLogin || ret == RETURNVALUE_NOERROR || ret == RETURNVALUE_PLAYERISNOTINVITED;
+		// nobody is put on a stair, a hole or a teleporter, as on the old server (tf.com.pl map.cpp:136, 157)
+		foundTile = forceLogin || (!tile->hasFlag(TILESTATE_FLOORCHANGE | TILESTATE_TELEPORT) &&
+		                           (ret == RETURNVALUE_NOERROR || ret == RETURNVALUE_PLAYERISNOTINVITED));
 	} else {
 		placeInPZ = false;
 		foundTile = false;
@@ -209,7 +211,8 @@ bool Map::placeCreature(const Position& centerPos, Creature* creature, bool exte
 			Position tryPos(centerPos.x + it.first, centerPos.y + it.second, centerPos.z);
 
 			tile = getTile(tryPos.x, tryPos.y, tryPos.z);
-			if (!tile || (placeInPZ && !tile->hasFlag(TILESTATE_PROTECTIONZONE))) {
+			if (!tile || (placeInPZ && !tile->hasFlag(TILESTATE_PROTECTIONZONE)) ||
+			    tile->hasFlag(TILESTATE_FLOORCHANGE | TILESTATE_TELEPORT)) {
 				continue;
 			}
 
