@@ -3,14 +3,18 @@ function onSay(player, words, param)
 		return true
 	end
 
-	local resultId = db.storeQuery("SELECT `account_id`, `lastip` FROM `players` WHERE `name` = " .. db.escapeString(param))
+	local resultId = db.storeQuery("SELECT `account_id`, INET6_NTOA(`lastip`) AS `lastip` FROM `players` WHERE `name` = " .. db.escapeString(param))
 	if resultId == false then
 		return false
 	end
 
-	db.asyncQuery("DELETE FROM `account_bans` WHERE `account_id` = " .. result.getNumber(resultId, "account_id"))
-	db.asyncQuery("DELETE FROM `ip_bans` WHERE `ip` = " .. result.getNumber(resultId, "lastip"))
+	local accountSuccess = db.query("DELETE FROM `account_bans` WHERE `account_id` = " .. result.getNumber(resultId, "account_id"))
+	local ipSuccess = db.query("DELETE FROM `ip_bans` WHERE `ip` = INET6_ATON(" .. db.escapeString(result.getString(resultId, "lastip")) .. ")")
 	result.free(resultId)
-	player:sendTextMessage(MESSAGE_EVENT_ADVANCE, param .. " has been unbanned.")
+	if accountSuccess and ipSuccess then
+		player:sendTextMessage(MESSAGE_EVENT_ADVANCE, param .. " has been unbanned.")
+	else
+		player:sendTextMessage(MESSAGE_EVENT_ADVANCE, param .. " could not be unbanned.")
+	end
 	return false
 end
