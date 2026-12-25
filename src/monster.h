@@ -123,6 +123,7 @@ public:
 	}
 
 	bool getDistanceStep(const Position& targetPos, Direction& direction, bool flee = false);
+	bool canWalkTo(Position pos, Direction direction) const;
 	bool isTargetNearby() const { return stepDuration >= 1; }
 	bool isIgnoringFieldDamage() const { return ignoreFieldDamage; }
 
@@ -171,6 +172,7 @@ private:
 	void onCreatureFound(Creature* creature, bool pushFront = false);
 
 	void updateLookDirection();
+	void searchNewWay();
 
 	void addFriend(Creature* creature);
 	void removeFriend(Creature* creature);
@@ -194,11 +196,11 @@ private:
 	bool canUseAttack(const Position& pos, const Creature* target) const;
 	bool canUseSpell(const Position& pos, const Position& targetPos, const spellBlock_t& sb, uint32_t interval,
 	                 bool& inRange, bool& resetTicks);
+	bool stepsWithoutWay() const;
 	bool getRandomStep(const Position& creaturePos, Direction& direction) const;
 	bool getDanceStep(const Position& creaturePos, Direction& direction, bool keepAttack = true,
 	                  bool keepDistance = true);
 	bool isInSpawnRange(const Position& pos) const;
-	bool canWalkTo(Position pos, Direction direction) const;
 
 	static bool pushItem(Item* item);
 	static void pushItems(Tile* tile);

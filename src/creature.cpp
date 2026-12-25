@@ -48,9 +48,41 @@ namespace {
 // player; here staff is who has a group with access, and drags a monster or an
 // NPC from afar and no item. Who dragged himself waited for one step time in
 // every direction (protocol76.cpp:1491-1492, Protocol::sleepTillMove,
-// protocol.cpp:55-68).
-constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false};
-constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true};
+// protocol.cpp:55-68). No field kept a monster off a tile: a tile was asked for
+// a stair, a hole, a teleporter, a protection zone, solid things and creatures
+// only (Tile::isBlocking, tile.cpp:18-116; Monster::canMoveTo,
+// monster.cpp:1407-1412; Creature::canMovedTo, creature.cpp:290-298), and the
+// path search counted no cost (Map::getPathTo, map.cpp:542-627). A monster made
+// its steps in its think (Monster::onThink, monster.cpp:223-307). With nobody in
+// range to attack it stopped thinking and stood (monster.cpp:271, 303-306), and
+// no spawn called it home (Spawn::idle, spawn.cpp:384-399). A player it could
+// not reach, in a protection zone or invisible, was its target all the same and
+// it stepped at random (Monster::isCreatureReachable, monster.cpp:147-157;
+// monster.cpp:818-838, 884-919); here he is no target (Monster::isTarget) and
+// the monster stands as with nobody. With a target it searched the way first and
+// made the step after, in the same think (monster.cpp:249-292), at random only
+// when it found no way and could not shoot at its target either: one with any
+// attack but a melee one, or with any spell, a heal or a haste too, and its
+// target in clear sight stood (monster.cpp:259-260, 272-279, 131-145;
+// monsters.cpp:506-567). A summon that had lost its master searched no way any
+// more (monster.cpp:250, 846-853), and one whose target was gone dropped its way
+// at once (monster.cpp:846-858, 1075-1081, 398-401). Where it kept its distance
+// it dropped its way, stood and turned (Monster::getDistancePosition,
+// monster.cpp:446-462; Monster::calcMovePosition, monster.cpp:431-433;
+// monster.cpp:293-295). One that fled walked to the farthest tile it found and
+// stood there too (monster.cpp:411-414, 487-520). Stepping back to its distance
+// it went only to a tile farther from its target and no farther than that
+// distance measured straight (monster.cpp:450-456, 493); here the distance is
+// counted in tiles, and the step may end beyond that circle. Stepping back or
+// fleeing it went only to a tile it could shoot at its target from, looked at
+// every tile around him, and stood where there was none (monster.cpp:487-520,
+// 529-533). Only one that was nobody's summon, fought hand to hand, did not flee
+// and stood next to its target stepped around it (Monster::reThink,
+// monster.cpp:957, 1001, 1025-1033).
+constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false, false, false, false, false,
+                             false};
+constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true,
+                            true, true, true, true, true};
 
 } // namespace
 
@@ -1065,12 +1097,46 @@ void Creature::goToFollowCreature()
 				}
 			}
 
+			// A step away from its target, fleeing or back to its distance, is taken as the old server's monster took
+			// it: only onto a tile that is farther from its target and that it can shoot at it from. Where there was
+			// no such tile it dropped its way and stood, as one that has its way (tf.com.pl monster.cpp:411-419,
+			// 450-456, 493, 496-498, 529-533, 431-433). Back to its distance the old server's monster went no farther
+			// than that distance measured straight (monster.cpp:493); here it is counted in tiles
+			// (Monster::getDistanceStep), and the step may end beyond that circle. One that flees is held to no
+			// distance here; the old server's fled no farther than ten tiles measured straight (monster.cpp:412).
+			const Position& targetPos = followCreature->getPosition();
+			auto distance = [&targetPos](const Position& pos) {
+				return pos.getOffsetX(targetPos) * pos.getOffsetX(targetPos) +
+				       pos.getOffsetY(targetPos) * pos.getOffsetY(targetPos);
+			};
+			auto oldMonsterWentThere = [&](Direction direction) {
+				const Position& toPos = getNextPosition(direction, getPosition());
+				return distance(toPos) > distance(getPosition()) && g_game.isSightClear(toPos, targetPos, true);
+			};
+
 			if (dir != DIRECTION_NONE) {
 				listWalkDir.clear();
-				listWalkDir.push_back(dir);
-
 				hasFollowPath = true;
-				startAutoWalk();
+				if (!tfs::walk::getRules().stepsAwayAnyhow && !oldMonsterWentThere(dir)) {
+					// The old server's monster looked at every tile around its target (monster.cpp:487-520): it takes
+					// the first other step it may take. Two such steps end as far from him.
+					dir = DIRECTION_NONE;
+					for (Direction other : {DIRECTION_NORTH, DIRECTION_EAST, DIRECTION_SOUTH, DIRECTION_WEST}) {
+						if (monster->canWalkTo(getPosition(), other) && oldMonsterWentThere(other)) {
+							dir = other;
+							break;
+						}
+					}
+				}
+				if (dir != DIRECTION_NONE) {
+					listWalkDir.push_back(dir);
+					startAutoWalk();
+				}
+			} else if (!monster->isFleeing() && !tfs::walk::getRules().monstersWander) {
+				// It keeps its distance and has no step to make: the old server's monster dropped its way and stood,
+				// as one that has its way (tf.com.pl monster.cpp:446-462, 431-433).
+				listWalkDir.clear();
+				hasFollowPath = true;
 			}
 		} else {
 			listWalkDir.clear();

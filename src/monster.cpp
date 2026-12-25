@@ -778,6 +778,7 @@ void Monster::onThink(uint32_t interval)
 			}
 
 			onThinkTarget(interval);
+			searchNewWay();
 			onThinkYell(interval);
 			onThinkDefense(interval);
 		}
@@ -1030,7 +1031,8 @@ void Monster::onThinkYell(uint32_t interval)
 
 bool Monster::walkToSpawn()
 {
-	if (walkingToSpawn || !spawn || !targetList.empty()) {
+	// the old server's monster did not walk home (tf.com.pl Spawn::idle, spawn.cpp:384-399)
+	if (walkingToSpawn || !spawn || !targetList.empty() || !tfs::walk::getRules().monstersWander) {
 		return false;
 	}
 
@@ -1057,7 +1059,22 @@ bool Monster::walkToSpawn()
 	return true;
 }
 
-void Monster::onWalk() { Creature::onWalk(); }
+void Monster::onWalk()
+{
+	searchNewWay();
+	Creature::onWalk();
+}
+
+void Monster::searchNewWay()
+{
+	// It has a new target and has not searched the way yet (Creature::setFollowCreature). The old server's monster
+	// searched the way and made the step in one think, the way first (tf.com.pl monster.cpp:247-292).
+	if (isUpdatingPath && !hasFollowPath && !tfs::walk::getRules().wayWaitsAThink) {
+		isUpdatingPath = false;
+		walkUpdateTicks = 0; // this search stands for the next periodic one
+		goToFollowCreature();
+	}
+}
 
 void Monster::onWalkComplete()
 {
@@ -1172,7 +1189,7 @@ bool Monster::getNextStep(Direction& direction, uint32_t& flags)
 
 	bool result = false;
 	if (!walkingToSpawn && (!followCreature || !hasFollowPath) && (!isSummon() || !isMasterInRange)) {
-		if (getTimeSinceLastMove() >= 1000) {
+		if (getTimeSinceLastMove() >= 1000 && stepsWithoutWay()) {
 			randomStepping = true;
 			// choose a random direction
 			result = getRandomStep(getPosition(), direction);
@@ -1180,9 +1197,17 @@ bool Monster::getNextStep(Direction& direction, uint32_t& flags)
 	} else if ((isSummon() && isMasterInRange) || followCreature || walkingToSpawn) {
 		if (!hasFollowPath && getMaster() && !getMaster()->getPlayer()) {
 			randomStepping = true;
-			result = getRandomStep(getPosition(), direction);
+			result = stepsWithoutWay() && getRandomStep(getPosition(), direction);
 		} else {
 			randomStepping = false;
+			if (!tfs::walk::getRules().monstersWander &&
+			    (!followCreature || (isSummon() && !attackedCreature && followCreature != getMaster()))) {
+				// Its target is gone, or its master stopped his attack and it follows the target he had until its next
+				// think: the old server's summon dropped its way at once (tf.com.pl monster.cpp:846-858, 1075-1081,
+				// 398-401, 1129-1134). Its next think searches the way anew, should it still follow him then.
+				listWalkDir.clear();
+				forceUpdateFollowPath = true;
+			}
 			result = Creature::getNextStep(direction, flags);
 			if (result) {
 				flags |= FLAG_PATHFINDING;
@@ -1191,8 +1216,13 @@ bool Monster::getNextStep(Direction& direction, uint32_t& flags)
 					ignoreFieldDamage = false;
 					updateMapCache();
 				}
-				// target dancing
-				if (attackedCreature && attackedCreature == followCreature) {
+				// target dancing. The old server knew it only of who fought hand to hand, stood next to its target,
+				// did not flee and was nobody's summon (tf.com.pl monster.cpp:957, 1001, 1025-1033); who has no way
+				// to its target takes this step for the random one.
+				if (attackedCreature && attackedCreature == followCreature &&
+				    (tfs::walk::getRules().everyoneDances || (!hasFollowPath && stepsWithoutWay()) ||
+				     (!isSummon() && !isFleeing() && mType->info.targetDistance <= 1 &&
+				      getPosition().isInRange(attackedCreature->getPosition(), 1, 1)))) {
 					if (isFleeing()) {
 						result = getDanceStep(getPosition(), direction, false, false);
 					} else if (mType->info.staticAttackChance < static_cast<uint32_t>(uniform_random(1, 100))) {
@@ -1218,6 +1248,31 @@ bool Monster::getNextStep(Direction& direction, uint32_t& flags)
 	}
 
 	return result;
+}
+
+bool Monster::stepsWithoutWay() const
+{
+	if (tfs::walk::getRules().monstersWander) {
+		return true;
+	}
+
+	// The old server's monster made a step without a way only when it had a target and could not shoot at it either:
+	// with nobody in range to attack it stood (tf.com.pl monster.cpp:271, 303-306), and so did one with any attack
+	// but a melee one and its target in clear sight (monster.cpp:259-260, 131-145; monsters.cpp:506-567). A summon
+	// that had lost its master searched no way any more (monster.cpp:250, 846-853). A player in a protection zone or
+	// an invisible one was a target to it, one it could not reach, and it stepped at random (monster.cpp:147-157,
+	// 818-838, 884-919); here he is no target (Monster::isTarget) and it stands as with nobody.
+	// Its master is looked for where he stands: isMasterInRange is not set before one of the two has moved.
+	if (!followCreature || followCreature == getMaster() || (isSummon() && !canSee(getMaster()->getPosition()))) {
+		return false;
+	}
+
+	// Every spell made it one that can shoot, a heal or a haste too (monsters.cpp:552-553, 566-567): here those are
+	// among its defenses.
+	const auto& attacks = mType->info.attackSpells;
+	return (std::all_of(attacks.begin(), attacks.end(), [](const spellBlock_t& attack) { return attack.isMelee; }) &&
+	        mType->info.defenseSpells.empty()) ||
+	       !g_game.isSightClear(getPosition(), followCreature->getPosition(), true);
 }
 
 bool Monster::getRandomStep(const Position& creaturePos, Direction& direction) const

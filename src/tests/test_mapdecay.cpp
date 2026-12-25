@@ -4,6 +4,7 @@
 
 #include "../combat.h"
 #include "../condition.h"
+#include "../configmanager.h"
 #include "../container.h"
 #include "../events.h"
 #include "../game.h"
@@ -173,6 +174,13 @@ struct World
 	}
 
 	Map map;
+};
+
+// classicWalking for the length of a test: the old server's rules or the stock ones.
+struct WalkRules
+{
+	explicit WalkRules(bool classic) { ConfigManager::setBoolean(ConfigManager::CLASSIC_WALKING, classic); }
+	~WalkRules() { ConfigManager::setBoolean(ConfigManager::CLASSIC_WALKING, false); }
 };
 
 } // namespace
@@ -394,8 +402,9 @@ BOOST_FIXTURE_TEST_CASE(test_a_field_thrown_under_a_creature_on_a_permanent_fiel
 }
 
 // Each case in a world of its own: a second load would lay its items onto the tile of the first.
-BOOST_AUTO_TEST_CASE(test_a_monster_keeps_off_a_tile_where_one_of_the_fields_hurts_it)
+BOOST_AUTO_TEST_CASE(test_modern_monster_keeps_off_a_tile_where_one_of_the_fields_hurts_it)
 {
+	WalkRules modern{false};
 	for (uint16_t drawn : {CORPSE, FIRE, ETERNAL_FIRE}) {
 		// neither thrown field hurts the monster: it is immune to poison, and smoke hurts nobody
 		for (uint16_t thrown : {POISON, SMOKE}) {
@@ -415,8 +424,34 @@ BOOST_AUTO_TEST_CASE(test_a_monster_keeps_off_a_tile_where_one_of_the_fields_hur
 	}
 }
 
-BOOST_FIXTURE_TEST_CASE(test_two_fields_that_hurt_a_monster_cost_its_path_no_more_than_one, World)
+// The old server asked a tile for no field: not for a step, not for a way and not to put a creature there (tf.com.pl
+// tile.cpp:18-116, monster.cpp:1407-1412, creature.cpp:290-298), and its path search knew no cost (map.cpp:542-627).
+BOOST_AUTO_TEST_CASE(test_classic_monster_is_kept_off_a_tile_by_no_field)
 {
+	WalkRules classic{true};
+	for (uint16_t drawn : {CORPSE, FIRE, ETERNAL_FIRE}) {
+		for (uint16_t thrown : {POISON, SMOKE}) {
+			World world;
+			MonsterType& type = *new MonsterType();
+			type.info.damageImmunities = COMBAT_EARTHDAMAGE;
+			type.info.canWalkOnFire = false;
+			Monster* monster = World::spawn(type);
+
+			world.load(drawn, true);
+			world.throwField(thrown);
+			// put or pushed there, a step without a way, a step that is taken, a way to a target
+			for (uint32_t flags : std::initializer_list<uint32_t>{
+			         0, FLAG_PATHFINDING, FLAG_IGNOREFIELDDAMAGE, FLAG_PATHFINDING | FLAG_IGNOREFIELDDAMAGE}) {
+				BOOST_TEST(world.tile()->queryAdd(0, *monster, 1, flags) == RETURNVALUE_NOERROR);
+			}
+			BOOST_TEST(AStarNodes::getTileWalkCost(*monster, world.tile()) == 0);
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_two_fields_that_hurt_a_monster_cost_its_path_no_more_than_one, World)
+{
+	WalkRules modern{false};
 	MonsterType& type = *new MonsterType();
 	type.info.canWalkOnFire = type.info.canWalkOnPoison = false;
 	Monster* monster = spawn(type);
@@ -424,6 +459,49 @@ BOOST_FIXTURE_TEST_CASE(test_two_fields_that_hurt_a_monster_cost_its_path_no_mor
 	load(ETERNAL_FIRE, true);
 	throwField(POISON);
 	BOOST_TEST(AStarNodes::getTileWalkCost(*monster, tile()) == MAP_NORMALWALKCOST * 18);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_fields_that_hurt_a_monster_cost_its_path_nothing, World)
+{
+	WalkRules classic{true};
+	MonsterType& type = *new MonsterType();
+	type.info.canWalkOnFire = type.info.canWalkOnPoison = false;
+	Monster* monster = spawn(type);
+
+	load(ETERNAL_FIRE, true);
+	throwField(POISON);
+	BOOST_TEST(AStarNodes::getTileWalkCost(*monster, tile()) == 0);
+}
+
+// What keeps a monster off a tile without a field keeps it off one with a field too.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_is_kept_off_a_tile_with_a_field_by_everything_else, World)
+{
+	WalkRules classic{true};
+	Monster* monster = spawn();
+	load(ETERNAL_FIRE, true);
+	BOOST_REQUIRE(tile()->queryAdd(0, *monster, 1, FLAG_PATHFINDING) == RETURNVALUE_NOERROR);
+
+	// put there or on a step: a protection zone, a solid thing, fixed or not (it pushes nothing away), a stair, a
+	// teleporter
+	for (tileflags_t state : {TILESTATE_PROTECTIONZONE, TILESTATE_IMMOVABLEBLOCKSOLID, TILESTATE_BLOCKSOLID,
+	                          TILESTATE_FLOORCHANGE_DOWN, TILESTATE_TELEPORT}) {
+		tile()->setFlag(state);
+		BOOST_TEST(tile()->queryAdd(0, *monster, 1, 0) == RETURNVALUE_NOTPOSSIBLE);
+		BOOST_TEST(tile()->queryAdd(0, *monster, 1, FLAG_PATHFINDING) == RETURNVALUE_NOTPOSSIBLE);
+		tile()->resetFlag(state);
+	}
+
+	// on a step: a thing in the way of a path that is no field, fixed or not
+	for (tileflags_t state : {TILESTATE_IMMOVABLENOFIELDBLOCKPATH, TILESTATE_NOFIELDBLOCKPATH}) {
+		tile()->setFlag(state);
+		BOOST_TEST(tile()->queryAdd(0, *monster, 1, FLAG_PATHFINDING) == RETURNVALUE_NOTPOSSIBLE);
+		tile()->resetFlag(state);
+	}
+
+	// another creature
+	tile()->internalAddThing(spawn());
+	BOOST_TEST(tile()->queryAdd(0, *monster, 1, FLAG_PATHFINDING) == RETURNVALUE_NOTENOUGHROOM);
+	BOOST_TEST(AStarNodes::getTileWalkCost(*monster, tile()) == MAP_NORMALWALKCOST * 3);
 }
 
 BOOST_AUTO_TEST_CASE(test_a_player_is_led_around_a_field_of_the_map_under_a_harmless_one)
