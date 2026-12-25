@@ -60,7 +60,8 @@ static constexpr uint32_t CREATURE_ID_MAX = std::numeric_limits<uint32_t>::max()
 namespace tfs::walk {
 
 /// How creatures walk. The client times the walk animation by itself, so these
-/// numbers belong to the client version and not to the game.
+/// numbers belong to the client version and not to the game. The rules for drags
+/// and for monsters are the old server's and belong to the game.
 struct Rules
 {
 	bool classicFormula;  ///< plain 1000 * ground / speed instead of the logarithmic one
@@ -73,6 +74,16 @@ struct Rules
 	bool pushTakesStairs; ///< a creature dragged by somebody else goes up a stair, down a hole, through a teleporter
 	bool pushWalksThere;  ///< who drags a creature or an item that is not next to him walks to it first
 	bool dragCostsAsWalk; ///< who drags himself diagonally pays for a diagonal step
+	bool fieldsHoldBack;  ///< a field that hurts a monster keeps it off the tile unless it is on a way to a target
+	bool monstersWander;  ///< a monster steps at random also with nobody to attack, at its wanted distance, with a
+	                      ///< shot at its target and as a summon cut off from its master, and walks home; at its
+	                      ///< wanted distance, or as a summon whose target is gone, it walks its old way on
+	bool wayWaitsAThink;  ///< a monster searches the way to a new target a think later, and may step at random before
+	bool everyoneDances;  ///< a monster steps around its target also when it flees, keeps its distance, is a summon
+	                      ///< or is not next to it
+	bool stepsAwayAnyhow; ///< a monster that flees or steps back to its distance steps also where it gets no farther
+	                      ///< from its target or cannot shoot at it, and back to its distance also beyond that
+	                      ///< distance measured straight
 };
 
 const Rules& getRules(bool classic);

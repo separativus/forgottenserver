@@ -2,6 +2,7 @@
 
 #include "../otpch.h"
 
+#include "../combat.h"
 #include "../condition.h"
 #include "../configmanager.h"
 #include "../container.h"
@@ -15,6 +16,7 @@
 #include "../outputmessage.h"
 #include "../player.h"
 #include "../protocolgame.h"
+#include "../spawn.h"
 #include "../teleport.h"
 #include "../tile.h"
 #include "private_access.h"
@@ -68,6 +70,27 @@ struct SessionPlayer
 	friend type access(SessionPlayer);
 };
 template struct PrivateAccess<SessionPlayer, &ProtocolGame::player>;
+
+struct HasFollowPath
+{
+	using type = bool Creature::*;
+	friend type access(HasFollowPath);
+};
+template struct PrivateAccess<HasFollowPath, &Creature::hasFollowPath>;
+
+struct WalkUpdateTicks
+{
+	using type = uint32_t Creature::*;
+	friend type access(WalkUpdateTicks);
+};
+template struct PrivateAccess<WalkUpdateTicks, &Creature::walkUpdateTicks>;
+
+struct IsUpdatingPath
+{
+	using type = bool Creature::*;
+	friend type access(IsUpdatingPath);
+};
+template struct PrivateAccess<IsUpdatingPath, &Creature::isUpdatingPath>;
 
 namespace {
 
@@ -316,6 +339,190 @@ struct Placed
 		creature->getTile()->removeThing(creature, 0);
 	}
 	Creature* creature;
+};
+
+/// A monster in a dead end: the one tile next to it lies east of it and burns, 20 on stepping in. Two tiles north
+/// of it, across a gap, stands whom it fights, with one more tile behind him and one on the floor above him. With a
+/// way, a tile lies in the gap. As in the datapack, the fire is in the way of a path and the monster's type walks
+/// through fire on a way.
+struct Lair
+{
+	explicit Lair(bool way = false) :
+	    den(way ? 160 : 150, 150, 7),
+	    fire(den.x + 1, 150, 7),
+	    gap(den.x, 149, 7),
+	    enemy(den.x, 148, 7),
+	    behind(den.x, 147, 7),
+	    above(den.x, 148, 6)
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(FIRE + 1);
+		types[FIRE].id = FIRE;
+		types[FIRE].type = ITEM_TYPE_MAGICFIELD;
+		types[FIRE].blockPathFind = true;
+		types[FIRE].combatType = COMBAT_FIREDAMAGE;
+		types[FIRE].conditionDamage.reset(new ConditionDamage(CONDITIONID_COMBAT, CONDITION_FIRE));
+		types[FIRE].conditionDamage->addDamage(10, 4000, -10);
+		types[FIRE].conditionDamage->setInitDamage(-20);
+		types[FIRE].conditionDamage->setParam(CONDITION_PARAM_FIELD, 1);
+
+		if (!g_game.map.getTile(den)) {
+			for (const Position& pos : {den, fire, gap, enemy, behind, above}) {
+				if (pos == gap && !way) {
+					continue;
+				}
+				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
+				tile->internalAddThing(new Item(Walker::GROUND));
+				g_game.map.setTile(pos, tile);
+			}
+			g_game.map.getTile(fire)->internalAddThing(new MagicField(FIRE));
+		}
+
+		if (!burns) {
+			// what movements.xml asks for with onStepInField
+			auto event = new MoveEvent(nullptr);
+			event->setEventType(MOVE_EVENT_STEP_IN);
+			event->stepFunction = MoveEvent::StepInField;
+			g_moveEvents->addItemId(event, FIRE);
+			g_moveEvents->registerLuaEvent(event);
+			g_moveEvents->clearItemIdRange(event);
+			burns = true;
+		}
+
+		type.info.health = type.info.healthMax = 1000;
+		monster = new Monster(&type);
+		monster->incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(den, monster, false, true));
+		monster->onCreatureAppear(monster, false); // it looks around, as when it is put on the map
+		foe.setGroup(&foes);
+		foe.incrementReferenceCounter();
+		foe.setParent(g_game.map.getTile(enemy));
+	}
+	~Lair()
+	{
+		monster->onRemoveCreature(&foe, false);
+		g_game.map.getTile(enemy)->resetFlag(TILESTATE_PROTECTIONZONE);
+		g_game.map.getQTNode(monster->getPosition().x, monster->getPosition().y)->removeCreature(monster);
+		monster->getTile()->removeThing(monster, 0);
+	}
+
+	/// The foe comes into sight: the monster wakes up.
+	void meet() { monster->onCreatureAppear(&foe, false); }
+	/// It thinks, and then its next step is due.
+	void thinkAndWalk()
+	{
+		monster->onThink(1000);
+		monster->onWalk();
+	}
+	/// Its last step is over.
+	void rest() { monster->*access(LastStep{}) = OTSYS_TIME() - 10000; }
+	/// Its type hits whom it stands next to, as a Rotworm does and nothing else.
+	void addMeleeAttack()
+	{
+		spellBlock_t& melee = type.info.attackSpells.emplace_back();
+		melee.isMelee = true;
+		melee.range = 1;
+	}
+	bool hasItsWay() const { return monster->*access(HasFollowPath{}); }
+	/// What it has counted of the two seconds after which the way to the same target is searched again.
+	uint32_t sinceItsSearch() const { return monster->*access(WalkUpdateTicks{}); }
+	/// The way to its target is still to be searched.
+	bool searchIsDue() const { return monster->*access(IsUpdatingPath{}); }
+
+	static constexpr uint16_t FIRE = 109;
+	static inline bool burns = false;
+	const Position den;
+	const Position fire;
+	const Position gap;
+	const Position enemy;
+	const Position behind;
+	const Position above;
+	MonsterType& type = *new MonsterType();
+	Monster* monster;
+	Group foes{};
+	Player foe{nullptr};
+};
+
+/// Something on a tile that nobody steps onto or looks past, for as long as it stands there.
+struct Wall
+{
+	explicit Wall(const Position& pos) : tile{*g_game.map.getTile(pos)}
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(WALL + 1);
+		types[WALL].id = WALL;
+		types[WALL].blockSolid = true;
+		types[WALL].blockProjectile = true;
+		item = new Item(WALL);
+		tile.addThing(item); // who stands near learns of it
+	}
+	~Wall() { tile.removeThing(item, 1); }
+
+	static constexpr uint16_t WALL = 110;
+	Tile& tile;
+	Item* item;
+};
+
+/// Ground where the map has none, for as long as it lies there.
+struct Ground
+{
+	explicit Ground(const Position& pos)
+	{
+		if (!g_game.map.getTile(pos)) {
+			g_game.map.setTile(pos, new DynamicTile(pos.x, pos.y, pos.z));
+		}
+		tile = g_game.map.getTile(pos);
+		tile->addThing(item); // who stands near learns of it
+	}
+	~Ground() { tile->removeThing(item, 1); }
+
+	Tile* tile;
+	Item* item = new Item(Walker::GROUND);
+};
+
+/// A monster behind whom the lair's monster fights, whose summon that one is. It comes into sight, or it stood there
+/// when the lair's monster was made its summon.
+struct Master
+{
+	explicit Master(Lair& lair, bool comesIntoSight = true) : lair{lair}
+	{
+		monster->incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(lair.behind, monster, false, true));
+		BOOST_REQUIRE(lair.monster->setMaster(monster));
+		if (comesIntoSight) {
+			lair.monster->onCreatureAppear(monster, false);
+		}
+	}
+	~Master()
+	{
+		lair.monster->onRemoveCreature(monster, false);
+		lair.monster->setMaster(nullptr);
+		g_game.map.getQTNode(monster->getPosition().x, monster->getPosition().y)->removeCreature(monster);
+		monster->getTile()->removeThing(monster, 0);
+	}
+
+	Lair& lair;
+	Monster* monster = new Monster(&lair.type);
+};
+
+/// The monster belongs to a spawn two tiles north of it, and walks home from more than one tile away.
+struct Home
+{
+	explicit Home(Lair& lair) : lair{lair}, spawn{lair.enemy, 1}
+	{
+		lair.monster->setSpawn(&spawn);
+		lair.monster->setMasterPos(lair.enemy);
+		ConfigManager::setNumber(ConfigManager::DEFAULT_WALKTOSPAWNRADIUS, 1);
+	}
+	~Home()
+	{
+		lair.monster->setSpawn(nullptr);
+		ConfigManager::setNumber(ConfigManager::DEFAULT_WALKTOSPAWNRADIUS, radius);
+	}
+
+	Lair& lair;
+	Spawn spawn;
+	const int32_t radius = getNumber(ConfigManager::DEFAULT_WALKTOSPAWNRADIUS);
 };
 
 struct ClassicWalker : Walker
@@ -823,4 +1030,846 @@ BOOST_FIXTURE_TEST_CASE(test_classic_push_onto_a_ground_of_type_teleporter_goes_
 	BOOST_REQUIRE(g_game.map.getTile(world.carving)->hasFlag(TILESTATE_TELEPORT));
 	push(start, world.carving, other.player);
 	BOOST_TEST(player.getPosition() == world.carving);
+}
+
+// With nobody on its floor to attack the old server's monster stood still (tf.com.pl monster.cpp:271, 303-306,
+// 666-670).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_nobody_to_attack_takes_no_step, ClassicWalker)
+{
+	Lair lair;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE; // the fire beside it would not hurt it
+	lair.foe.setParent(g_game.map.getTile(lair.above));
+	lair.meet(); // it is awake: a player is in sight, on the floor above
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+	BOOST_TEST(!lair.monster->getFollowCreature());
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+}
+
+// A player in a protection zone was a target to the old server's monster, one it could not reach, and it stepped at
+// random (tf.com.pl monster.cpp:147-157, 818-838, 884-919, 272-279). Here he is no target (Monster::isTarget): the
+// monster has nobody to attack and stands.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_sees_a_player_in_a_protection_zone_takes_no_step, ClassicWalker)
+{
+	Lair lair;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+	BOOST_TEST(!lair.monster->getFollowCreature());
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+}
+
+// Nor did it walk back to where it came from (tf.com.pl Spawn::idle, spawn.cpp:384-399).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_nobody_to_attack_does_not_walk_home, ClassicWalker)
+{
+	Lair lair{true};
+	Home home{lair};
+	lair.meet();
+	lair.monster->onRemoveCreature(&lair.foe, false); // the only player in sight logs out
+	BOOST_TEST(!lair.monster->isWalkingToSpawn());
+	BOOST_TEST(!lair.monster->walkToSpawn()); // nor when a script asks for it
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+}
+
+// The old server's monster searched the way and made the step in one think, the way first (tf.com.pl
+// monster.cpp:247-292).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_searches_its_way_in_the_think_that_picks_its_target, ClassicWalker)
+{
+	Lair lair{true};
+	lair.meet();
+	lair.monster->onThink(1000);
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(lair.hasItsWay());
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.gap); // on its way, not on the fire beside it
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// A target picked between two thinks, when it moves or challenges the monster: the way is searched before the step.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_searches_its_way_before_the_step_that_follows_a_new_target, ClassicWalker)
+{
+	for (bool challenged : {false, true}) {
+		Lair lair{true};
+		lair.meet();
+		if (challenged) {
+			BOOST_REQUIRE(lair.monster->challengeCreature(&lair.foe, true));
+		} else {
+			const Tile* tile = lair.foe.getTile();
+			lair.monster->onCreatureMove(&lair.foe, tile, lair.enemy, tile, lair.enemy, false);
+		}
+		BOOST_REQUIRE(lair.monster->getFollowCreature() == &lair.foe);
+		lair.monster->onWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.gap);
+		BOOST_TEST(lair.monster->getHealth() == 1000);
+	}
+}
+
+// The target logs out or changes the floor before the way to it is searched.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_whose_new_target_is_gone_before_its_step_stands, ClassicWalker)
+{
+	for (bool logsOut : {true, false}) {
+		Lair lair{true};
+		lair.meet();
+		BOOST_REQUIRE(lair.monster->challengeCreature(&lair.foe, true));
+		if (logsOut) {
+			lair.monster->onRemoveCreature(&lair.foe, false);
+		} else {
+			const Tile* tile = lair.foe.getTile();
+			lair.foe.setParent(g_game.map.getTile(upstairs)); // it changes the floor
+			lair.monster->onCreatureMove(&lair.foe, lair.foe.getTile(), upstairs, tile, lair.enemy, true);
+		}
+		lair.monster->onWalk();
+		BOOST_TEST(!lair.monster->getFollowCreature());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+}
+
+// It has a target and no way to it: its random step is held back by no field (tf.com.pl monster.cpp:272-279). So with
+// a melee attack and nothing else, and with no attack at all.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_without_a_way_to_its_target_steps_into_a_field_and_is_hurt, ClassicWalker)
+{
+	for (bool melee : {true, false}) {
+		Lair lair;
+		if (melee) {
+			lair.addMeleeAttack();
+		}
+		lair.meet();
+		lair.monster->onThink(1000);
+		BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(!lair.searchIsDue()); // it has searched in this think, and does not again before its step
+		lair.monster->onWalk();
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+		BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+	}
+}
+
+// With two targets and no way to either it takes the other one in every think (Monster::searchTarget). The search
+// for the new target stands for the periodic one, so it searches once in each of these thinks. It searches twice at
+// most, and only in a think that loses the way to its target and picks another one (Creature::onThink, then
+// Monster::searchNewWay); under the stock rules it searches once a think.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_without_a_way_to_either_of_two_targets_steps_into_a_field, ClassicWalker)
+{
+	Lair lair;
+	lair.addMeleeAttack();
+	Player second{nullptr};
+	second.setGroup(&lair.foes);
+	second.incrementReferenceCounter();
+	second.setParent(g_game.map.getTile(lair.enemy));
+	lair.meet();
+	lair.monster->onCreatureAppear(&second, false);
+	BOOST_TEST(lair.monster->getTargetList().size() == 2u);
+
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+	for (int think = 0; think < 4; ++think) {
+		const Creature* before = lair.monster->getFollowCreature();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature());
+		BOOST_TEST(lair.monster->getFollowCreature() != before);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.sinceItsSearch() == 0u);
+	}
+	lair.monster->onRemoveCreature(&second, false);
+}
+
+// A wall in the gap: no way and no shot. Then the old server's monster stepped at random whatever it had to attack
+// with (tf.com.pl monster.cpp:259-260, 131-145).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_cannot_see_its_target_steps_into_a_field_without_a_way, ClassicWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.gap};
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(!lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// Without a way, but with an attack that is no melee one and its target in clear sight, the old server's monster
+// stood and shot, a summon too (tf.com.pl monster.cpp:259-260, 131-145; monsters.cpp:506-567).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_can_shoot_at_its_target_takes_no_step_without_a_way, ClassicWalker)
+{
+	for (bool summoned : {false, true}) {
+		Lair lair;
+		lair.type.info.staticAttackChance = 0;
+		lair.type.info.attackSpells.emplace_back().range = 7;
+		if (summoned) {
+			BOOST_REQUIRE(lair.monster->setMaster(&player));
+			teleport(lair.behind);
+		}
+		lair.meet();
+		if (summoned) {
+			BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+		}
+		for (int think = 0; think < 3; ++think) {
+			lair.thinkAndWalk();
+			BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+			BOOST_TEST(!lair.hasItsWay());
+			BOOST_TEST(lair.monster->getPosition() == lair.den);
+		}
+		BOOST_TEST(lair.monster->getHealth() == 1000);
+
+		if (summoned) {
+			lair.monster->onRemoveCreature(&player, false);
+			lair.monster->setMaster(nullptr);
+		}
+	}
+}
+
+// One attack that is no melee one was enough for that (tf.com.pl monsters.cpp:506-507): who hits and shoots stands.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_hits_and_shoots_takes_no_step_without_a_way, ClassicWalker)
+{
+	Lair lair;
+	lair.addMeleeAttack();
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// A heal or a haste was enough too: every spell of the old server's monster stood among its attacks and made it one
+// that can shoot (tf.com.pl monsters.cpp:552-553, 566-567). Here such a spell is one of its defenses.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_a_spell_among_its_defenses_takes_no_step_without_a_way, ClassicWalker)
+{
+	Lair lair;
+	lair.addMeleeAttack();
+	lair.type.info.defenseSpells.emplace_back().chance = 0; // it never comes to cast it
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// It keeps two tiles between itself and its target and stands there: the old server's monster had its way, took no
+// step and only turned (tf.com.pl monster.cpp:446-462, 431-433, 293-295), and only who fought hand to hand stepped
+// around its target (monster.cpp:1025-1033).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_at_its_wanted_distance_stands, ClassicWalker)
+{
+	Lair lair;
+	lair.type.info.targetDistance = 2;
+	lair.type.info.staticAttackChance = 0; // it steps around its target whenever it may
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// On its way to a target four tiles east of it, across the fire, it finds him at its wanted distance: the old
+// server's monster dropped its way there (tf.com.pl monster.cpp:446-462, 431-433).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_finds_its_target_at_its_wanted_distance_drops_its_way, ClassicWalker)
+{
+	Lair lair;
+	Ground one{Position(lair.fire.x + 1, lair.fire.y, 7)};
+	Ground two{Position(lair.fire.x + 2, lair.fire.y, 7)};
+	Ground three{Position(lair.fire.x + 3, lair.fire.y, 7)};
+	lair.foe.setParent(three.tile);
+	lair.type.info.targetDistance = 2;
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(lair.hasItsWay()); // two steps east, the first onto the fire
+
+	lair.foe.setParent(one.tile);
+	lair.monster->onCreatureMove(&lair.foe, one.tile, one.tile->getPosition(), three.tile, three.tile->getPosition(),
+	                             false);
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// Who fights hand to hand and stands next to its target steps around it (tf.com.pl monster.cpp:1025-1033, 636-661).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_around_the_target_next_to_it_into_a_field, ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.staticAttackChance = 0;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// Its target steps away from it. It does not step around him, which it does only next to him (tf.com.pl
+// monster.cpp:1026), and it searches the way to him in its next think, not before its step, as under the stock
+// rules. It searches once more in that think only where it loses that way and picks another target.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_whose_target_steps_away_takes_no_step_before_its_think, ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.staticAttackChance = 0;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	lair.meet();
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(lair.hasItsWay());
+
+	const Tile* tile = lair.foe.getTile();
+	lair.foe.setParent(g_game.map.getTile(lair.enemy));
+	lair.monster->onCreatureMove(&lair.foe, lair.foe.getTile(), lair.enemy, tile, lair.gap, false);
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.gap);
+}
+
+// It keeps its distance and its target stands next to it: it steps away, and where it can get no farther it stands.
+// Only who fought hand to hand stepped around its target (tf.com.pl monster.cpp:1026).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_keeps_its_distance_does_not_step_around_the_target_next_to_it,
+                        ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.targetDistance = 4;
+	lair.type.info.staticAttackChance = 0;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.fire); // its step away, onto the one tile there is
+	for (int think = 0; think < 3; ++think) {
+		lair.rest();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// Running away and stepping back to its distance the old server's monster walked a way too, and no field was in it
+// (tf.com.pl monster.cpp:411-419, 446-539).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_flees_and_keeps_its_distance_into_a_field, ClassicWalker)
+{
+	for (bool flees : {true, false}) {
+		Lair lair;
+		if (flees) {
+			lair.type.info.runAwayHealth = 1000;
+		} else {
+			lair.type.info.targetDistance = 4; // and its target stands two tiles away
+		}
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+		BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+	}
+}
+
+// Stepping back to its distance the old server's monster went only to a tile it could shoot at its target from, and
+// stood where there was none (tf.com.pl monster.cpp:496-498, 529-533, 431-433). Its target stands two tiles west and
+// three north of it: the wall in the gap is in the way of a shot from the fire, not of one from the den.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_back_to_its_distance_only_where_it_can_shoot, ClassicWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.gap};
+	Ground ground{Position(lair.den.x - 2, lair.den.y - 3, 7)};
+	lair.foe.setParent(ground.tile);
+	lair.type.info.targetDistance = 5; // the fire lies farther from its target and within that distance
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+		lair.rest();
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// So did one that fled (tf.com.pl monster.cpp:411-414, 496-498): the fire lies farther from its target, but it
+// cannot shoot from there.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_steps_only_where_it_can_shoot, ClassicWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.gap};
+	Ground ground{Position(lair.den.x - 2, lair.den.y - 3, 7)};
+	lair.foe.setParent(ground.tile);
+	lair.addMeleeAttack();
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+		lair.rest();
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// Its target comes round from the west, where a shot from the fire is free too, to where the wall is in its way: it
+// drops the step it had found.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_drops_a_step_from_which_it_can_shoot_no_longer, ClassicWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.gap};
+	Ground west{Position(lair.den.x - 2, lair.den.y, 7)};
+	Ground ground{Position(lair.den.x - 2, lair.den.y - 3, 7)};
+	lair.foe.setParent(west.tile);
+	lair.type.info.targetDistance = 5; // the fire lies farther from its target and within that distance, both times
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(lair.hasItsWay()); // a step onto the fire, back to its distance
+
+	lair.foe.setParent(ground.tile);
+	lair.monster->onCreatureMove(&lair.foe, ground.tile, ground.tile->getPosition(), west.tile,
+	                             west.tile->getPosition(), false);
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// Stepping back to its distance the old server's monster went no farther from its target than that distance
+// measured straight (tf.com.pl monster.cpp:493). It keeps two tiles between itself and its target, who stands
+// south-west of it: the fire, the one tile next to it, lies two tiles east and one north of him.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_back_no_farther_than_its_distance_measured_straight, ClassicWalker)
+{
+	Lair lair;
+	Ground southWest{Position(lair.den.x - 1, lair.den.y + 1, 7)};
+	lair.foe.setParent(southWest.tile);
+	lair.type.info.targetDistance = 2;
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+		lair.rest();
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// And it went only to a tile farther from its target than it stood (tf.com.pl monster.cpp:450-456, 493): it makes
+// no step aside that ends nearer. It keeps three tiles between itself and its target, who stands two tiles east and
+// two south of it: the fire lies nearer to him, and north of the fire lies a tile to go on to.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_back_only_to_a_tile_farther_from_its_target, ClassicWalker)
+{
+	Lair lair;
+	Ground southEast{Position(lair.den.x + 2, lair.den.y + 2, 7)};
+	Ground northEast{Position(lair.fire.x, lair.fire.y - 1, 7)};
+	lair.foe.setParent(southEast.tile);
+	lair.type.info.targetDistance = 3;
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+		lair.rest();
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// No distance holds back one that flees: it steps away also from a target that is far off. The old server's fled no
+// farther than ten tiles measured straight (tf.com.pl monster.cpp:412, 493).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_steps_away_from_a_target_far_off, ClassicWalker)
+{
+	Lair lair;
+	Ground farOff{Position(lair.den.x - 8, lair.den.y + 8, 7)};
+	lair.foe.setParent(farOff.tile);
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+// Between two steps away the old server's fleeing monster stood: it stepped around its target only while it
+// attacked (tf.com.pl monster.cpp:1001, 1025-1033, 293-295).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_takes_no_step_between_two_steps_away, ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.runAwayHealth = 1000;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.fire); // its step away from the target next to it
+	for (int walk = 0; walk < 2; ++walk) {
+		lair.rest();
+		lair.monster->onWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// The old server's fleeing monster walked to the farthest tile it found and stood there (tf.com.pl
+// monster.cpp:411-414, 487-520, 431-433, 293-295): it steps onto the fire, which lies farther from its target, and
+// not back.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_and_can_get_no_farther_stands, ClassicWalker)
+{
+	Lair lair;
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	for (int think = 0; think < 10; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+		lair.rest();
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+}
+
+// A wall where the fire burns: the one step it could make leads towards its target. It stands where it is, as one
+// that has its way, and takes no random step either.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_takes_no_step_towards_its_target, ClassicWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.fire};
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+}
+
+// Two more tiles lie east of the fire, and its target comes round to the far one: it drops the step it had found.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_drops_a_step_that_leads_away_no_longer, ClassicWalker)
+{
+	Lair lair;
+	Ground beside{Position(lair.fire.x + 1, lair.fire.y, 7)};
+	Ground beyond{Position(lair.fire.x + 2, lair.fire.y, 7)};
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(lair.hasItsWay()); // a step onto the fire, away from its target
+
+	const Tile* tile = lair.foe.getTile();
+	lair.foe.setParent(beyond.tile);
+	lair.monster->onCreatureMove(&lair.foe, beyond.tile, beyond.tile->getPosition(), tile, lair.enemy, false);
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// Shut in when it starts to flee, it has found no way: it steps at random as soon as it can, as the old server's
+// monster did with an empty way (tf.com.pl monster.cpp:259-260, 272-279).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_and_is_shut_in_steps_at_random_when_it_can, ClassicWalker)
+{
+	Lair lair;
+	lair.type.info.runAwayHealth = 1000;
+	{
+		Wall wall{lair.fire};
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+// A summon with nobody to attack walks to its master, as on the old server (tf.com.pl monster.cpp:407-409).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_with_nobody_to_attack_follows_its_master, ClassicWalker)
+{
+	Lair lair{true};
+	BOOST_REQUIRE(lair.monster->setMaster(&player));
+	teleport(lair.behind); // three tiles away: one more than it keeps
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &player);
+	BOOST_TEST(lair.monster->getPosition() == lair.gap);
+
+	lair.monster->onRemoveCreature(&player, false);
+	lair.monster->setMaster(nullptr);
+}
+
+// Without a way to its master the old server's summon stood: the random step was for a target out of reach (tf.com.pl
+// monster.cpp:259, 293-295).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_of_a_monster_without_a_way_to_its_master_stands, ClassicWalker)
+{
+	Lair lair;
+	Master master{lair};
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature() == master.monster);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// A player's summon that is told to attack and finds no way steps without one, as the old server's did (tf.com.pl
+// monster.cpp:272-279).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_without_a_way_to_its_target_steps_into_a_field, ClassicWalker)
+{
+	Lair lair;
+	lair.addMeleeAttack();
+	lair.type.info.staticAttackChance = 0;
+	BOOST_REQUIRE(lair.monster->setMaster(&player));
+	teleport(lair.behind); // its master comes into sight
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe)); // as Creature::setAttackedCreature of its master does
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(!lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+
+	lair.monster->onRemoveCreature(&player, false);
+	lair.monster->setMaster(nullptr);
+}
+
+// A monster's summon took that step too (tf.com.pl monster.cpp:259, 272-279). It is made a summon where it stands
+// (Monster::onThinkDefense), with its master in sight: so also before either of them has moved.
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_of_a_monster_without_a_way_to_its_target_steps_into_a_field, ClassicWalker)
+{
+	for (bool comesIntoSight : {true, false}) {
+		Lair lair;
+		lair.addMeleeAttack();
+		Master master{lair, comesIntoSight};
+		lair.meet();
+		BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+		BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+	}
+}
+
+// With its master out of sight the old server's summon searched no way and made no step without one (tf.com.pl
+// monster.cpp:250, 846-853).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_without_its_master_in_sight_takes_no_step_without_a_way, ClassicWalker)
+{
+	Lair lair;
+	BOOST_REQUIRE(lair.monster->setMaster(&player)); // who stands far away
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+		BOOST_TEST(!lair.hasItsWay());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	lair.monster->setMaster(nullptr);
+}
+
+// Next to its target the old server's summon stood: only a monster that was nobody's stepped around whom it fought
+// (tf.com.pl monster.cpp:924-956, 1025-1033).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_next_to_its_target_stands, ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.staticAttackChance = 0;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	BOOST_REQUIRE(lair.monster->setMaster(&player));
+	teleport(lair.behind);
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	lair.monster->onRemoveCreature(&player, false);
+	lair.monster->setMaster(nullptr);
+}
+
+// Its target, three tiles east of it across the fire, is gone before its next step: the old server's summon dropped
+// its way at once (tf.com.pl monster.cpp:846-858, 1075-1081, 398-401).
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_whose_target_is_gone_drops_its_way, ClassicWalker)
+{
+	Lair lair;
+	Ground one{Position(lair.fire.x + 1, lair.fire.y, 7)};
+	Ground two{Position(lair.fire.x + 2, lair.fire.y, 7)};
+	lair.addMeleeAttack();
+	BOOST_REQUIRE(lair.monster->setMaster(&player));
+	teleport(lair.behind); // its master comes into sight
+	lair.foe.setParent(two.tile);
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(lair.hasItsWay()); // two steps east, the first onto the fire
+
+	lair.monster->onRemoveCreature(&lair.foe, false); // he logs out
+	lair.monster->onWalk();
+	BOOST_TEST(!lair.monster->getFollowCreature());
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	lair.monster->onRemoveCreature(&player, false);
+	lair.monster->setMaster(nullptr);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_with_nobody_to_attack_wanders, ModernWalker)
+{
+	Lair lair;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(!lair.monster->getFollowCreature());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_with_nobody_to_attack_walks_home, ModernWalker)
+{
+	Lair lair{true};
+	Home home{lair};
+	lair.meet();
+	lair.monster->onRemoveCreature(&lair.foe, false);
+	BOOST_TEST(lair.monster->isWalkingToSpawn());
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.gap);
+}
+
+// The way to a new target is searched a think later, and the step before is a random one.
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_steps_at_random_before_its_way_is_searched, ModernWalker)
+{
+	Lair lair{true};
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(!lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.gap); // the one tile next to it that does not burn
+	lair.monster->onThink(1000);
+	BOOST_TEST(lair.hasItsWay());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_at_its_wanted_distance_steps_at_random, ModernWalker)
+{
+	Lair lair;
+	lair.type.info.targetDistance = 2;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	lair.meet();
+	lair.monster->onThink(1000);
+	lair.thinkAndWalk(); // the way is searched in its second think
+	BOOST_TEST(!lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_can_shoot_at_its_target_steps_at_random_without_a_way, ModernWalker)
+{
+	Lair lair;
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	lair.meet();
+	lair.thinkAndWalk();
+	lair.thinkAndWalk(); // the way is searched in its second think
+	BOOST_TEST(!lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_summon_next_to_its_target_steps_around_it_but_into_no_field, ModernWalker)
+{
+	Lair lair{true};
+	lair.type.info.staticAttackChance = 0;
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	BOOST_REQUIRE(lair.monster->setMaster(&player));
+	teleport(lair.behind);
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE; // the fire does not hurt this one
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+
+	lair.monster->onRemoveCreature(&player, false);
+	lair.monster->setMaster(nullptr);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_summon_of_a_monster_without_a_way_to_its_master_steps_at_random, ModernWalker)
+{
+	Lair lair;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	Master master{lair};
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == master.monster);
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_flees_steps_aside_between_two_steps_away, ModernWalker)
+{
+	Lair lair;
+	lair.type.info.runAwayHealth = 1000;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	lair.meet();
+	lair.thinkAndWalk(); // at random, before its way is searched
+	lair.rest();
+	lair.thinkAndWalk(); // its step away
+	BOOST_REQUIRE(lair.hasItsWay());
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.den);
+	lair.rest();
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+// A wall where the fire burns: where it can get no farther it steps towards its target.
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_flees_and_can_get_no_farther_steps_towards_its_target, ModernWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.fire};
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	lair.thinkAndWalk(); // at random, before its way is searched: into the gap, next to its target
+	lair.rest();
+	lair.thinkAndWalk(); // its step away
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.den);
+	lair.rest();
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.gap);
+}
+
+// It steps back to its distance also onto a tile it cannot shoot at its target from: the wall in the gap is in the
+// way of a shot from the fire.
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_steps_back_to_its_distance_also_where_it_cannot_shoot, ModernWalker)
+{
+	Lair lair{true};
+	Wall wall{lair.gap};
+	Ground ground{Position(lair.den.x - 2, lair.den.y - 3, 7)};
+	lair.foe.setParent(ground.tile);
+	lair.type.info.targetDistance = 4;
+	lair.type.info.attackSpells.emplace_back().range = 7;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE; // the fire does not hold this one back
+	lair.meet();
+	lair.monster->onThink(1000); // the way is searched a think later
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.hasItsWay());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+// Without a way: at random with no way to its target, running away and stepping back to its distance.
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_takes_no_step_into_a_field_without_a_way, ModernWalker)
+{
+	enum Kind { NO_WAY, FLEES, KEEPS_DISTANCE };
+	for (Kind kind : {NO_WAY, FLEES, KEEPS_DISTANCE}) {
+		Lair lair;
+		if (kind == FLEES) {
+			lair.type.info.runAwayHealth = 1000;
+		} else if (kind == KEEPS_DISTANCE) {
+			lair.type.info.targetDistance = 4; // and its target stands two tiles away
+		}
+		lair.meet();
+		for (int think = 0; think < 3; ++think) {
+			lair.thinkAndWalk();
+			BOOST_TEST(lair.monster->getPosition() == lair.den);
+		}
+		BOOST_TEST(lair.monster->getHealth() == 1000);
+	}
 }
