@@ -152,6 +152,8 @@ public:
 	const MagicField* getMagicField() const override { return this; }
 
 	bool isReplaceable() const { return Item::items[getID()].replaceable; }
+	// a field of the map or one that cannot be replaced: a thrown field lies on it
+	bool staysUnderThrown() const { return isLoadedFromMap() || !isReplaceable(); }
 	CombatType_t getCombatType() const
 	{
 		const ItemType& it = items[getID()];

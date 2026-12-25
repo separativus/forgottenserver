@@ -146,21 +146,21 @@ MagicField* Tile::getFieldItem() const
 		return ground->getMagicField();
 	}
 
-	// a thrown field counts before those of the map it lies on
-	MagicField* mapField = nullptr;
+	// a thrown field counts before those it lies on
+	MagicField* lowerField = nullptr;
 	if (const TileItemVector* items = getItemList()) {
 		for (auto it = items->rbegin(), end = items->rend(); it != end; ++it) {
 			if (MagicField* field = (*it)->getMagicField()) {
-				if (!field->isLoadedFromMap()) {
+				if (!field->staysUnderThrown()) {
 					return field;
 				}
-				if (!mapField) {
-					mapField = field;
+				if (!lowerField) {
+					lowerField = field;
 				}
 			}
 		}
 	}
-	return mapField;
+	return lowerField;
 }
 
 std::vector<MagicField*> Tile::getFieldItems() const
@@ -970,23 +970,17 @@ void Tile::addThing(int32_t, Thing* thing)
 					     it != end; ++it) {
 						MagicField* oldField = (*it)->getMagicField();
 						if (oldField) {
-							if (oldField->isLoadedFromMap()) {
-								// it stays under the new one, also if it cannot be replaced, as on the old server
-								// (tf.com.pl tile.cpp:445, game.cpp:365)
+							if (oldField->staysUnderThrown()) {
+								// as on the old server (tf.com.pl tile.cpp:445, game.cpp:365)
 								break;
-							} else if (oldField->isReplaceable()) {
-								removeThing(oldField, 1);
-
-								oldField->setParent(nullptr);
-								g_game.ReleaseItem(oldField);
-								postRemoveNotification(oldField, nullptr, 0);
-								break;
-							} else {
-								// This magic field cannot be replaced.
-								item->setParent(nullptr);
-								g_game.ReleaseItem(item);
-								return;
 							}
+
+							removeThing(oldField, 1);
+
+							oldField->setParent(nullptr);
+							g_game.ReleaseItem(oldField);
+							postRemoveNotification(oldField, nullptr, 0);
+							break;
 						}
 					}
 				}
