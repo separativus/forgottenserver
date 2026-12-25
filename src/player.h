@@ -507,7 +507,13 @@ public:
 	{
 		if (client) {
 			int32_t stackpos = tile->getStackposOfItem(this, item);
-			if (stackpos != -1) {
+			if (stackpos == -1) {
+				return;
+			}
+
+			if (item->isAlwaysOnTop() && tile->getTopItemCount() > 1 && client->misplacesNewTopItem()) {
+				client->sendUpdateTile(tile, pos);
+			} else {
 				client->sendAddTileItem(pos, stackpos, item);
 			}
 		}
@@ -529,7 +535,7 @@ public:
 	}
 	void sendUpdateTileCreature(const Creature* creature)
 	{
-		if (client) {
+		if (client && canSeeCreature(creature)) {
 			client->sendUpdateTileCreature(creature->getPosition(),
 			                               creature->getTile()->getClientIndexOfCreature(this, creature), creature);
 		}
@@ -538,6 +544,16 @@ public:
 	{
 		if (client) {
 			client->sendRemoveTileCreature(creature, pos, stackpos);
+		}
+	}
+	void sendHideCreature(const Creature* creature);
+	// It is shown again in its old place among the creatures of the tile. The 7.x client would put a creature that is
+	// sent alone (0x6A) in front of them, so the tile is sent.
+	void sendShowCreature(const Creature* creature, MagicEffectClasses magicEffect = CONST_ME_NONE)
+	{
+		if (client) {
+			client->sendUpdateTile(creature->getTile(), creature->getPosition());
+			client->sendMagicEffect(creature->getPosition(), magicEffect);
 		}
 	}
 	void sendUpdateTile(const Tile* tile, const Position& pos)
@@ -632,17 +648,10 @@ public:
 		// debug-asserts every client in range (see ProtocolGame::AddOutfit).
 		if (creature->getPlayer() || canSeeInvisibility()) {
 			client->sendCreatureOutfit(creature, creature->getCurrentOutfit());
+		} else if (visible) {
+			sendShowCreature(creature);
 		} else {
-			int32_t stackpos = creature->getTile()->getClientIndexOfCreature(this, creature);
-			if (stackpos == -1) {
-				return;
-			}
-
-			if (visible) {
-				client->sendAddCreature(creature, creature->getPosition(), stackpos);
-			} else {
-				client->sendRemoveTileCreature(creature, creature->getPosition(), stackpos);
-			}
+			sendHideCreature(creature);
 		}
 	}
 	void sendCreatureLight(const Creature* creature)
