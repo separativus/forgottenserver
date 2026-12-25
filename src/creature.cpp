@@ -58,31 +58,35 @@ namespace {
 // no spawn called it home (Spawn::idle, spawn.cpp:384-399). A player it could
 // not reach, in a protection zone or invisible, was its target all the same and
 // it stepped at random (Monster::isCreatureReachable, monster.cpp:147-157;
-// monster.cpp:818-838, 884-919); here he is no target (Monster::isTarget) and
-// the monster stands as with nobody. With a target it searched the way first and
-// made the step after, in the same think (monster.cpp:249-292), at random only
-// when it found no way and could not shoot at its target either: one with any
-// attack but a melee one, or with any spell, a heal or a haste too, and its
-// target in clear sight stood (monster.cpp:259-260, 272-279, 131-145;
-// monsters.cpp:506-567). A summon that had lost its master searched no way any
-// more (monster.cpp:250, 846-853), and one whose target was gone dropped its way
-// at once (monster.cpp:846-858, 1075-1081, 398-401). Where it kept its distance
-// it dropped its way, stood and turned (Monster::getDistancePosition,
-// monster.cpp:446-462; Monster::calcMovePosition, monster.cpp:431-433;
-// monster.cpp:293-295). One that fled walked to the farthest tile it found and
-// stood there too (monster.cpp:411-414, 487-520). Stepping back to its distance
-// it went only to a tile farther from its target and no farther than that
-// distance measured straight (monster.cpp:450-456, 493); here the distance is
-// counted in tiles, and the step may end beyond that circle. Stepping back or
+// monster.cpp:818-838, 884-919), never into the zone and no farther from him than
+// nine columns and seven rows (monster.cpp:590-635, 666-672); one that fled went
+// on fleeing from him, and here it stands. With a target it searched the way first
+// and made the step after, in the same think (monster.cpp:249-292), at random only
+// when it found no way and could not shoot at its target either:
+// one with any attack but a melee one, or with any spell, a heal or a haste too,
+// and its target in clear sight stood (monster.cpp:259-260, 272-279, 131-145;
+// monsters.cpp:506-567), also when the server did not know the spell (the flag
+// distanceattack of a monster's file). A summon that had lost its master searched
+// no way any more (monster.cpp:250, 846-853), and one whose target was gone
+// dropped its way at once (monster.cpp:846-858, 1075-1081, 398-401). Where it
+// kept its distance it dropped its way, stood and turned
+// (Monster::getDistancePosition, monster.cpp:446-462; Monster::calcMovePosition,
+// monster.cpp:431-433; monster.cpp:293-295). One that fled walked to the farthest
+// tile it found and stood there too (monster.cpp:411-414, 487-520), each step
+// when the last one was over (monster.cpp:297-300), and hit who stood next to it
+// (Monster::onAttack, monster.cpp:1293-1316, 1206-1231). Stepping back to its
+// distance it went only to a tile farther from its target and no farther than
+// that distance measured straight (monster.cpp:450-456, 493); here the distance
+// is counted in tiles, and the step may end beyond that circle. Stepping back or
 // fleeing it went only to a tile it could shoot at its target from, looked at
 // every tile around him, and stood where there was none (monster.cpp:487-520,
 // 529-533). Only one that was nobody's summon, fought hand to hand, did not flee
 // and stood next to its target stepped around it (Monster::reThink,
 // monster.cpp:957, 1001, 1025-1033).
 constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false, false, false, false, false,
-                             false};
+                             false, false};
 constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true,
-                            true, true, true, true, true};
+                            true, true, true, true, true, true};
 
 } // namespace
 

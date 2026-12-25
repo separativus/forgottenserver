@@ -942,6 +942,8 @@ MonsterType* Monsters::loadMonster(const std::string& file, const std::string& m
 				mType->info.canPushItems = attr.as_bool();
 			} else if (caseInsensitiveEqual(attrName, "canpushcreatures")) {
 				mType->info.canPushCreatures = attr.as_bool();
+			} else if (caseInsensitiveEqual(attrName, "distanceattack")) {
+				mType->info.hasDistanceAttack = attr.as_bool();
 			} else if (caseInsensitiveEqual(attrName, "staticattack")) {
 				uint32_t staticAttack = pugi::cast<uint32_t>(attr.value());
 				if (staticAttack > 100) {

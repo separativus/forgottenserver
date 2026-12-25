@@ -859,7 +859,8 @@ bool Monster::canUseSpell(const Position& pos, const Position& targetPos, const 
 	inRange = true;
 
 	if (sb.isMelee) {
-		if (isFleeing() || (OTSYS_TIME() - lastMeleeAttack) < sb.speed) {
+		// The old server's monster hit who stood next to it also when it fled (tf.com.pl monster.cpp:1293-1316).
+		if ((isFleeing() && tfs::walk::getRules().fleeingHoldsHits) || (OTSYS_TIME() - lastMeleeAttack) < sb.speed) {
 			return false;
 		}
 	} else {
@@ -1068,8 +1069,9 @@ void Monster::onWalk()
 void Monster::searchNewWay()
 {
 	// It has a new target and has not searched the way yet (Creature::setFollowCreature). The old server's monster
-	// searched the way and made the step in one think, the way first (tf.com.pl monster.cpp:247-292).
-	if (isUpdatingPath && !hasFollowPath && !tfs::walk::getRules().wayWaitsAThink) {
+	// searched the way and made the step in one think, the way first (tf.com.pl monster.cpp:247-292). Or it flees and
+	// has made a step: the old one thought again when its step was over, and made the next (monster.cpp:297-300).
+	if (isUpdatingPath && (!hasFollowPath || isFleeing()) && !tfs::walk::getRules().wayWaitsAThink) {
 		isUpdatingPath = false;
 		walkUpdateTicks = 0; // this search stands for the next periodic one
 		goToFollowCreature();
@@ -1259,26 +1261,51 @@ bool Monster::stepsWithoutWay() const
 	// The old server's monster made a step without a way only when it had a target and could not shoot at it either:
 	// with nobody in range to attack it stood (tf.com.pl monster.cpp:271, 303-306), and so did one with any attack
 	// but a melee one and its target in clear sight (monster.cpp:259-260, 131-145; monsters.cpp:506-567). A summon
-	// that had lost its master searched no way any more (monster.cpp:250, 846-853). A player in a protection zone or
-	// an invisible one was a target to it, one it could not reach, and it stepped at random (monster.cpp:147-157,
-	// 818-838, 884-919); here he is no target (Monster::isTarget) and it stands as with nobody.
+	// that had lost its master searched no way any more (monster.cpp:250, 846-853), and one whose master had stopped
+	// his attack had no target (monster.cpp:1129-1134, 1062-1081): here it follows him until its next think.
 	// Its master is looked for where he stands: isMasterInRange is not set before one of the two has moved.
-	if (!followCreature || followCreature == getMaster() || (isSummon() && !canSee(getMaster()->getPosition()))) {
+	if (isSummon() && (!followCreature || followCreature == getMaster() || !attackedCreature ||
+	                   !canSee(getMaster()->getPosition()))) {
 		return false;
 	}
 
+	if (!followCreature) {
+		// A player in a protection zone or an invisible one was a target to the old server's monster, one it could not
+		// reach, and it stepped at random, whatever it had to attack with (monster.cpp:147-157, 818-838, 884-919).
+		// Here he is no target (Monster::isTarget). With one it can attack in sight it waits for the think that picks
+		// him. One that fled went on fleeing from him and stood at the farthest tile (monster.cpp:411-414, 884-919):
+		// here it stands at once.
+		return !isFleeing() && isNearOneOutOfReach(getPosition()) &&
+		       std::none_of(targetList.begin(), targetList.end(),
+		                    [this](const Creature* creature) { return isTarget(creature); });
+	}
+
 	// Every spell made it one that can shoot, a heal or a haste too (monsters.cpp:552-553, 566-567): here those are
-	// among its defenses.
+	// among its defenses. So did one the old server did not know: the converter leaves it out and sets the flag
+	// distanceattack.
 	const auto& attacks = mType->info.attackSpells;
-	return (std::all_of(attacks.begin(), attacks.end(), [](const spellBlock_t& attack) { return attack.isMelee; }) &&
+	return (!mType->info.hasDistanceAttack &&
+	        std::all_of(attacks.begin(), attacks.end(), [](const spellBlock_t& attack) { return attack.isMelee; }) &&
 	        mType->info.defenseSpells.empty()) ||
 	       !g_game.isSightClear(getPosition(), followCreature->getPosition(), true);
 }
 
+bool Monster::isNearOneOutOfReach(const Position& pos) const
+{
+	// The old server's monster knew nobody farther off than this (tf.com.pl monster.cpp:666-672).
+	return std::any_of(targetList.begin(), targetList.end(), [this, &pos](const Creature* creature) {
+		return !creature->isRemoved() && creature->isAttackable() && !creature->isInGhostMode() &&
+		       !isTarget(creature) && creature->getPosition().isInRange(pos, 9, 7, 0);
+	});
+}
+
 bool Monster::getRandomStep(const Position& creaturePos, Direction& direction) const
 {
+	// With nobody but a player it cannot reach, no step led the old server's monster out of this range (tf.com.pl
+	// monster.cpp:590-635).
+	const bool staysNear = !followCreature && !tfs::walk::getRules().monstersWander;
 	for (Direction dir : getShuffleDirections()) {
-		if (canWalkTo(creaturePos, dir)) {
+		if (canWalkTo(creaturePos, dir) && (!staysNear || isNearOneOutOfReach(getNextPosition(dir, creaturePos)))) {
 			direction = dir;
 			return true;
 		}

@@ -72,20 +72,24 @@ mapAuthor = "Komic"
 -- only who has a group with access (gamemaster and up) drags a monster or an NPC
 -- from afar, and nobody a player or an item. Who drags himself diagonally waits one
 -- step, not two. A monster with nobody to attack stands still: it takes no random
--- step and does not walk home (walkToSpawnRadius has no effect). A player in a
--- protection zone is nobody to it; the old server's monster stepped at random in
--- sight of him. One that gets a target searches its way before its next step.
--- Without a way it steps at random only when it cannot shoot at its target either:
--- one with any attack but a melee one, or with a spell among its defenses, and its
--- target in clear sight stands, and so does a summon without a way to its master or
--- with its master out of sight. Where it keeps its distance it stands. Fleeing or
+-- step and does not walk home (walkToSpawnRadius has no effect). One that sees only a
+-- player in a protection zone, or one it cannot see because he is invisible, steps at
+-- random within nine columns and seven rows of him, about once a second and never
+-- into the zone; one that flees stands. One that gets a target searches its way
+-- before its next step. Without a way it steps at random only when it cannot shoot at
+-- its target either: one with any attack but a melee one, with a spell among its
+-- defenses or with the flag distanceattack in its file, and its target in clear sight
+-- stands, and so does a summon without a way to its master, with its master out of
+-- sight or with nobody to attack. Where it keeps its distance it stands. Fleeing or
 -- stepping back to its distance it steps only onto a tile that is farther from its
 -- target and that it can shoot at its target from; where there is no such tile next
--- to it, it stands. The distance is counted in tiles. Only one that fights hand to
--- hand, is nobody's summon, does not flee and stands next to its target steps around
--- it. No field that hurts keeps a monster from stepping onto a tile or from being put
--- there: it steps into one also when it finds no way to its target, steps around it,
--- flees or steps back to its distance, and its path counts no cost for one.
+-- to it, it stands. One that flees makes its next step when its last one is over, and
+-- hits who stands next to it. The distance is counted in tiles. Only one that fights
+-- hand to hand, is nobody's summon, does not flee and stands next to its target steps
+-- around it. No field that hurts keeps a monster from stepping onto a tile or from
+-- being put there: it steps into one also when it finds no way to its target, steps
+-- around it, flees or steps back to its distance, and its path counts no cost for
+-- one.
 -- Set it to false for clients that use the newer rules: logarithmic step formula in
 -- beats of 50 ms, diagonal steps three times as long, speed up to 1500; a teleport
 -- or a push then holds the next step, and a push waits a second and takes the pushed
@@ -98,7 +102,8 @@ mapAuthor = "Komic"
 -- target is searched a think later, with a random step before; every monster steps
 -- around its target, one that flees and can get no farther steps back towards it, one
 -- that steps back to its distance steps also onto a tile nearer to its target, and
--- either steps also onto a tile it cannot shoot at its target from.
+-- either steps also onto a tile it cannot shoot at its target from. One that flees
+-- searches its next step in its next think, and makes no melee attack.
 -- NOTE: forceMonsterTypesOnLoad loads all monster types on startup to validate them.
 -- You can disable it to save some memory if you don't see any errors at startup.
 allowChangeOutfit = true

@@ -17,11 +17,14 @@
 #include "../player.h"
 #include "../protocolgame.h"
 #include "../spawn.h"
+#include "../spells.h"
 #include "../teleport.h"
 #include "../tile.h"
 #include "private_access.h"
 
 #include <boost/test/unit_test.hpp>
+#include <filesystem>
+#include <fstream>
 
 extern Events* g_events;
 extern Game g_game;
@@ -91,6 +94,13 @@ struct IsUpdatingPath
 	friend type access(IsUpdatingPath);
 };
 template struct PrivateAccess<IsUpdatingPath, &Creature::isUpdatingPath>;
+
+struct LoadMonster
+{
+	using type = MonsterType* (Monsters::*)(const std::string&, const std::string&, bool);
+	friend type access(LoadMonster);
+};
+template struct PrivateAccess<LoadMonster, &Monsters::loadMonster>;
 
 namespace {
 
@@ -402,6 +412,9 @@ struct Lair
 	{
 		monster->onRemoveCreature(&foe, false);
 		g_game.map.getTile(enemy)->resetFlag(TILESTATE_PROTECTIONZONE);
+		if (Tile* tile = g_game.map.getTile(gap)) {
+			tile->resetFlag(TILESTATE_PROTECTIONZONE);
+		}
 		g_game.map.getQTNode(monster->getPosition().x, monster->getPosition().y)->removeCreature(monster);
 		monster->getTile()->removeThing(monster, 0);
 	}
@@ -441,6 +454,26 @@ struct Lair
 	Monster* monster;
 	Group foes{};
 	Player foe{nullptr};
+};
+
+/// A melee attack that counts its hits.
+struct Hits final : BaseSpell
+{
+	explicit Hits(Lair& lair) : lair{lair}
+	{
+		lair.addMeleeAttack();
+		lair.type.info.attackSpells.back().spell = this;
+	}
+	~Hits() { lair.type.info.attackSpells.clear(); }
+	bool castSpell(Creature*) override { return false; }
+	bool castSpell(Creature*, Creature*) override
+	{
+		++count;
+		return true;
+	}
+
+	Lair& lair;
+	int count = 0;
 };
 
 /// Something on a tile that nobody steps onto or looks past, for as long as it stands there.
@@ -1046,19 +1079,160 @@ BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_nobody_to_attack_takes_no_step
 	BOOST_TEST(lair.monster->getPosition() == lair.den);
 }
 
-// A player in a protection zone was a target to the old server's monster, one it could not reach, and it stepped at
-// random (tf.com.pl monster.cpp:147-157, 818-838, 884-919, 272-279). Here he is no target (Monster::isTarget): the
-// monster has nobody to attack and stands.
-BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_sees_a_player_in_a_protection_zone_takes_no_step, ClassicWalker)
+// A player in a protection zone, or one it could not see because he was invisible, was a target to the old server's
+// monster, one it could not reach, and it stepped at random (tf.com.pl monster.cpp:147-157, 818-838, 884-919, 272-279).
+// So it did also with an attack that is no melee one: it could not shoot at him either.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_sees_only_a_player_out_of_its_reach_steps_at_random, ClassicWalker)
+{
+	for (bool invisible : {false, true}) {
+		for (bool shoots : {false, true}) {
+			Lair lair;
+			if (shoots) {
+				lair.type.info.attackSpells.emplace_back().range = 7;
+			}
+			if (invisible) {
+				BOOST_REQUIRE(lair.foe.addCondition(
+				    Condition::createCondition(CONDITIONID_COMBAT, CONDITION_INVISIBLE, 60000)));
+			} else {
+				g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+			}
+			lair.meet();
+			lair.thinkAndWalk();
+			BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+			BOOST_TEST(!lair.monster->getFollowCreature());
+			BOOST_TEST(lair.monster->getPosition() == lair.fire); // the one tile next to it, and no field holds it back
+			BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
+
+			lair.monster->onWalk(); // one step a second, and not before
+			BOOST_TEST(lair.monster->getPosition() == lair.fire);
+			lair.rest();
+			lair.thinkAndWalk();
+			BOOST_TEST(lair.monster->getPosition() == lair.den);
+		}
+	}
+}
+
+// None of these steps led into the zone (tf.com.pl monster.cpp:1407-1412).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_steps_at_random_beside_a_protection_zone_stays_out_of_it,
+                        ClassicWalker)
+{
+	Lair lair{true};
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	g_game.map.getTile(lair.gap)->setFlag(TILESTATE_PROTECTIONZONE);
+	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+	lair.meet();
+	for (int think = 0; think < 20; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getPosition() == (think % 2 == 0 ? lair.fire : lair.den));
+		lair.rest();
+	}
+}
+
+// It did so within nine columns and seven rows of him: from farther off he was nobody to it, and no step led it farther
+// away (tf.com.pl monster.cpp:590-635, 666-672).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_steps_at_random_only_near_the_player_out_of_its_reach, ClassicWalker)
+{
+	struct Place
+	{
+		int x, y;
+		bool steps;
+	};
+	// It can step east, and where he stands farther off than seven rows, also north towards him.
+	for (const auto& [x, y, steps] :
+	     {Place{0, -7, true}, Place{0, -8, false}, Place{0, -9, false}, Place{9, 0, true}, Place{-9, 0, false}}) {
+		Lair lair;
+		lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+		Ground ground{Position(lair.den.x + x, lair.den.y + y, 7)};
+		std::optional<Ground> north;
+		if (y < -7) {
+			north.emplace(lair.gap);
+		}
+		ground.tile->setFlag(TILESTATE_PROTECTIONZONE);
+		lair.foe.setParent(ground.tile);
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+		BOOST_TEST(lair.monster->getPosition() == (steps ? lair.fire : lair.den), "he stands at " << x << ", " << y);
+		ground.tile->resetFlag(TILESTATE_PROTECTIONZONE);
+	}
+}
+
+// One that flees took no random step: the old server's went on fleeing from him and stood at the farthest tile
+// (tf.com.pl monster.cpp:884-919, 411-414). Here it stands at once.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_takes_no_random_step_near_a_player_out_of_its_reach,
+                        ClassicWalker)
+{
+	for (bool invisible : {false, true}) {
+		Lair lair;
+		lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+		lair.type.info.runAwayHealth = 1000;
+		if (invisible) {
+			BOOST_REQUIRE(
+			    lair.foe.addCondition(Condition::createCondition(CONDITIONID_COMBAT, CONDITION_INVISIBLE, 60000)));
+		} else {
+			g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+		}
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->isFleeing());
+		BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+}
+
+// Staff in ghost mode is nobody to a monster, and so is staff that nobody may attack.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_has_only_staff_near_it_takes_no_step, ClassicWalker)
+{
+	for (bool ghost : {true, false}) {
+		Lair lair;
+		lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+		if (ghost) {
+			lair.foe.switchGhostMode();
+		} else {
+			lair.foes.flags = PlayerFlag_CannotBeAttacked;
+		}
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(lair.monster->getTargetList().size() == 1u);
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+}
+
+// One it can attack stands beside the one in the zone: it takes no random step before the think that picks him.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_takes_no_random_step_before_it_picks_the_target_it_can_reach,
+                        ClassicWalker)
+{
+	Lair lair;
+	Ground ground{Position(lair.den.x - 1, lair.den.y - 2, 7)};
+	Player second{nullptr};
+	second.setGroup(&lair.foes);
+	second.incrementReferenceCounter();
+	second.setParent(ground.tile);
+	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+	lair.meet();
+	lair.monster->onCreatureAppear(&second, false);
+	BOOST_TEST(lair.monster->getTargetList().size() == 2u);
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	lair.monster->onThink(1000);
+	BOOST_TEST(lair.monster->getFollowCreature() == &second);
+	lair.monster->onRemoveCreature(&second, false);
+}
+
+// A summon that has lost its master stood on the old server (tf.com.pl monster.cpp:250, 271), whoever it saw.
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_without_its_master_that_sees_a_player_in_a_zone_stands, ClassicWalker)
 {
 	Lair lair;
 	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	BOOST_REQUIRE(lair.monster->setMaster(&player)); // who stands far away
 	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
 	lair.meet();
-	lair.thinkAndWalk();
-	BOOST_TEST(lair.monster->getTargetList().size() == 1u);
-	BOOST_TEST(!lair.monster->getFollowCreature());
-	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	for (int think = 0; think < 3; ++think) {
+		lair.thinkAndWalk();
+		BOOST_TEST(!lair.monster->getFollowCreature());
+		BOOST_TEST(lair.monster->getPosition() == lair.den);
+	}
+	lair.monster->setMaster(nullptr);
 }
 
 // Nor did it walk back to where it came from (tf.com.pl Spawn::idle, spawn.cpp:384-399).
@@ -1271,6 +1445,43 @@ BOOST_FIXTURE_TEST_CASE(test_classic_monster_with_a_spell_among_its_defenses_tak
 		BOOST_TEST(lair.monster->getPosition() == lair.den);
 	}
 	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
+// So was a spell the old server did not know (tf.com.pl monsters.cpp:552-553, 566-567). Such a one is not in the
+// datapack: the monster's file says that it had one. With its target out of sight it steps at random all the same.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_had_a_distance_attack_takes_no_step_without_a_way, ClassicWalker)
+{
+	for (bool sees : {true, false}) {
+		Lair lair{!sees};
+		std::optional<Wall> wall;
+		if (!sees) {
+			wall.emplace(lair.gap);
+		}
+		lair.addMeleeAttack();
+		lair.type.info.hasDistanceAttack = true;
+		lair.meet();
+		for (int think = 0; think < 3; ++think) {
+			lair.thinkAndWalk();
+			BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+			BOOST_TEST(!lair.hasItsWay());
+			BOOST_TEST(lair.monster->getPosition() == (sees ? lair.den : lair.fire));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(test_monster_file_says_that_the_monster_had_a_distance_attack)
+{
+	const auto file = std::filesystem::temp_directory_path() / "test_walkrules_monster.xml";
+	Monsters monsters;
+	for (const auto& [flag, had] : {std::pair{"distanceattack=\"1\"", true}, {"distanceattack=\"0\"", false},
+	                                {"hostile=\"1\"", false}}) {
+		std::ofstream{file} << "<monster name=\"Spirit\"><health now=\"1\" max=\"1\"/><flags><flag " << flag
+		                    << "/></flags><look type=\"48\"/></monster>";
+		const MonsterType* type = (monsters.*access(LoadMonster{}))(file.string(), "spirit", true);
+		BOOST_REQUIRE(type);
+		BOOST_TEST(type->info.hasDistanceAttack == had);
+	}
+	std::filesystem::remove(file);
 }
 
 // It keeps two tiles between itself and its target and stands there: the old server's monster had its way, took no
@@ -1609,6 +1820,45 @@ BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_takes_no_step_between_tw
 	BOOST_TEST(lair.monster->getHealth() == 1000 - 20);
 }
 
+// The old server's fleeing monster made its next step when its last one was over (tf.com.pl monster.cpp:297-300): it
+// waits for no think. Its target stands next to it, west of it, and two tiles lie east of it.
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_takes_its_next_step_without_a_think, ClassicWalker)
+{
+	Lair lair;
+	Ground west{Position(lair.den.x - 1, lair.den.y, 7)};
+	Ground beside{Position(lair.fire.x + 1, lair.fire.y, 7)};
+	lair.foe.setParent(west.tile);
+	lair.type.info.runAwayHealth = 1000;
+	lair.meet();
+	lair.thinkAndWalk();
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.fire);
+	lair.monster->onWalk(); // its step is not over
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	lair.rest();
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getPosition() == beside.tile->getPosition());
+}
+
+// Fleeing it hit who stood next to it: its attacks asked for the distance and not for what it was about (tf.com.pl
+// monster.cpp:1293-1316, 1206-1231).
+BOOST_FIXTURE_TEST_CASE(test_classic_monster_that_flees_hits_who_stands_next_to_it, ClassicWalker)
+{
+	for (bool nextToIt : {true, false}) {
+		Lair lair{true};
+		Hits hits{lair};
+		lair.type.info.runAwayHealth = 1000;
+		if (nextToIt) {
+			lair.foe.setParent(g_game.map.getTile(lair.gap));
+		}
+		lair.meet();
+		lair.monster->onThink(1000);
+		BOOST_REQUIRE(lair.monster->isFleeing());
+		BOOST_REQUIRE(lair.monster->getAttackedCreature() == &lair.foe);
+		lair.monster->doAttacking(1000);
+		BOOST_TEST(hits.count == (nextToIt ? 1 : 0));
+	}
+}
+
 // The old server's fleeing monster walked to the farthest tile it found and stood there (tf.com.pl
 // monster.cpp:411-414, 487-520, 431-433, 293-295): it steps onto the fire, which lies farther from its target, and
 // not back.
@@ -1761,6 +2011,25 @@ BOOST_FIXTURE_TEST_CASE(test_classic_summon_of_a_monster_without_a_way_to_its_ta
 	}
 }
 
+// Its master stops his attack before its next step: with nobody to attack it stood (tf.com.pl monster.cpp:1129-1134,
+// 1062-1081, 293-295). Until its next think it still follows the target it had.
+BOOST_FIXTURE_TEST_CASE(test_classic_summon_without_a_way_whose_master_stops_his_attack_stands, ClassicWalker)
+{
+	Lair lair;
+	lair.addMeleeAttack();
+	Master master{lair};
+	lair.meet();
+	BOOST_REQUIRE(lair.monster->setAttackedCreature(&lair.foe));
+	lair.monster->onThink(1000);
+	BOOST_REQUIRE(!lair.hasItsWay());
+
+	BOOST_REQUIRE(master.monster->setAttackedCreature(nullptr)); // his summons stop with him
+	lair.monster->onWalk();
+	BOOST_TEST(lair.monster->getFollowCreature() == &lair.foe);
+	BOOST_TEST(lair.monster->getPosition() == lair.den);
+	BOOST_TEST(lair.monster->getHealth() == 1000);
+}
+
 // With its master out of sight the old server's summon searched no way and made no step without one (tf.com.pl
 // monster.cpp:250, 846-853).
 BOOST_FIXTURE_TEST_CASE(test_classic_summon_without_its_master_in_sight_takes_no_step_without_a_way, ClassicWalker)
@@ -1884,13 +2153,19 @@ BOOST_FIXTURE_TEST_CASE(test_classic_summon_whose_master_attacks_again_walks_on,
 
 BOOST_FIXTURE_TEST_CASE(test_modern_monster_with_nobody_to_attack_wanders, ModernWalker)
 {
-	Lair lair;
-	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
-	g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
-	lair.meet();
-	lair.thinkAndWalk();
-	BOOST_TEST(!lair.monster->getFollowCreature());
-	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	for (bool above : {false, true}) {
+		Lair lair;
+		lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+		if (above) {
+			lair.foe.setParent(g_game.map.getTile(lair.above)); // no range to stay in
+		} else {
+			g_game.map.getTile(lair.enemy)->setFlag(TILESTATE_PROTECTIONZONE);
+		}
+		lair.meet();
+		lair.thinkAndWalk();
+		BOOST_TEST(!lair.monster->getFollowCreature());
+		BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(test_modern_monster_with_nobody_to_attack_walks_home, ModernWalker)
@@ -1986,6 +2261,48 @@ BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_flees_steps_aside_between_two_s
 	lair.rest();
 	lair.monster->onWalk();
 	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+}
+
+// Its next step away is searched in its next think.
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_flees_takes_its_next_step_after_a_think, ModernWalker)
+{
+	Lair lair;
+	Ground west{Position(lair.den.x - 1, lair.den.y, 7)};
+	Ground beside{Position(lair.fire.x + 1, lair.fire.y, 7)};
+	lair.foe.setParent(west.tile);
+	lair.type.info.runAwayHealth = 1000;
+	lair.type.info.damageImmunities = COMBAT_FIREDAMAGE;
+	lair.meet();
+	lair.monster->onThink(1000);
+	lair.thinkAndWalk(); // the way is searched in its second think
+	BOOST_REQUIRE(lair.monster->getPosition() == lair.fire);
+	lair.rest();
+	lair.monster->onWalk();
+	BOOST_TEST(lair.searchIsDue());
+	BOOST_TEST(lair.monster->getPosition() == lair.fire);
+	lair.thinkAndWalk();
+	BOOST_TEST(lair.monster->getPosition() == beside.tile->getPosition());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_monster_that_flees_makes_no_melee_attack, ModernWalker)
+{
+	Lair lair{true};
+	Hits hits{lair};
+	lair.foe.setParent(g_game.map.getTile(lair.gap));
+	lair.meet();
+	lair.monster->onThink(1000);
+	lair.type.info.runAwayHealth = 1000;
+	lair.monster->doAttacking(1000);
+	BOOST_TEST(hits.count == 0);
+	lair.type.info.runAwayHealth = 0; // it flees no longer
+	lair.monster->doAttacking(1000);
+	BOOST_TEST(hits.count == 1);
+
+	lair.type.info.runAwayHealth = 1000; // fleeing again, it still makes any other attack at who stands next to it
+	lair.type.info.attackSpells.back().isMelee = false;
+	lair.type.info.attackSpells.back().speed = 1000;
+	lair.monster->doAttacking(1000);
+	BOOST_TEST(hits.count == 2);
 }
 
 // A wall where the fire burns: where it can get no farther it steps towards its target.

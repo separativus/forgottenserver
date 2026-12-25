@@ -160,6 +160,7 @@ class MonsterType
 
 		bool canPushItems = false;
 		bool canPushCreatures = false;
+		bool hasDistanceAttack = false; ///< on the old server, where every spell counted, though none is left here
 		bool pushable = true;
 		bool isAttackable = true;
 		bool isBoss = false;

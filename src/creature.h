@@ -78,11 +78,14 @@ struct Rules
 	bool monstersWander;  ///< a monster steps at random also with nobody to attack, at its wanted distance, with a
 	                      ///< shot at its target and as a summon cut off from its master, and walks home; at its
 	                      ///< wanted distance, or as a summon whose target is gone, it walks its old way on
-	bool wayWaitsAThink;  ///< a monster searches the way to a new target a think later, and may step at random before
+	bool wayWaitsAThink;  ///< a monster searches the way to a new target a think later, and may step at random before;
+	                      ///< one that flees searches its next step a think later
 	bool everyoneDances;  ///< a monster steps around its target also when it flees, keeps its distance, is a summon
 	                      ///< or is not next to it
 	bool stepsAwayAnyhow; ///< a monster that flees or steps back to its distance steps also where it gets no farther
 	                      ///< from its target or cannot shoot at it, and looks for no other step then
+	/// A monster that flees makes no melee attack.
+	bool fleeingHoldsHits;
 };
 
 const Rules& getRules(bool classic);
