@@ -70,9 +70,13 @@ struct Rules
 	int32_t maxSpeed;     ///< fastest a player walks, haste and equipment included
 	bool slowStepHolds;   ///< a paralyzed step delays item use and the cure until it is over
 	bool otherMovesHold;  ///< after a teleport or a push the next step waits as after a step
-	bool pushWaits;       ///< a dragged creature moves a second later, and not before its pusher may act again
+	bool pushWaits;       ///< a dragged creature moves a second later, and neither it nor an item before who drags it
+	                      ///< may act again
 	bool pushTakesStairs; ///< a creature dragged by somebody else goes up a stair, down a hole, through a teleporter
-	bool pushWalksThere;  ///< who drags a creature or an item that is not next to him walks to it first
+	bool pushWalksThere;  ///< who drags a creature or an item that is not next to him walks to it first; where he
+	                      ///< does not, staff drags from afar and puts things at far places, in its view
+	bool usesWalkThere;   ///< who uses, turns or hangs something out of his reach walks there first, and he may trade
+	                      ///< what he does not carry
 	bool dragCostsAsWalk; ///< who drags himself diagonally pays for a diagonal step
 	bool fieldsHoldBack;  ///< a field that hurts a monster keeps it off the tile unless it is on a way to a target
 	bool monstersWander;  ///< a monster steps at random also with nobody to attack, at its wanted distance, with a

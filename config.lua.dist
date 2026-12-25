@@ -68,10 +68,17 @@ mapAuthor = "Komic"
 -- the moved creature no step, a push happens at once and as often as one drags,
 -- nobody is dragged by somebody else onto a tile that changes the floor or onto a
 -- teleporter, or falls where a trap opens under him. A creature or an item on the
--- map that is not next to who drags it stays where it is ("You are too far away.");
--- only who has a group with access (gamemaster and up) drags a monster or an NPC
--- from afar, and nobody a player or an item. Who drags himself diagonally waits one
--- step, not two. A monster with nobody to attack stands still: it takes no random
+-- map that is not next to who drags it stays where it is ("You are too far away.").
+-- Nobody walks to what he uses, uses something on, turns or hangs an item on
+-- either: he is told the same, and he trades only what he carries. An item is
+-- dragged without waiting for the end of a step or a use. Only who has a group
+-- with access (gamemaster and up) drags a monster, an NPC or an item from afar,
+-- and puts what he drags, himself and a player next to him too, at a far place or
+-- on another floor; he has to see both places. There a creature stays on a stair or
+-- a hole, and only he himself goes through a teleporter. An item he moves into or
+-- out of a house only where he is invited or may edit houses (see
+-- onlyInvitedCanMoveHouseItems). Who drags himself diagonally waits one step, not
+-- two. A monster with nobody to attack stands still: it takes no random
 -- step and does not walk home (walkToSpawnRadius has no effect). One that sees only a
 -- player in a protection zone, or one it cannot see because he is invisible, steps at
 -- random within nine columns and seven rows of him, about once a second and never
@@ -93,8 +100,9 @@ mapAuthor = "Komic"
 -- Set it to false for clients that use the newer rules: logarithmic step formula in
 -- beats of 50 ms, diagonal steps three times as long, speed up to 1500; a teleport
 -- or a push then holds the next step, and a push waits a second and takes the pushed
--- creature up a stair, down a hole or through a teleporter. Who drags a creature or
--- an item that is not next to him then walks to it first, staff too, a diagonal
+-- creature up a stair, down a hole or through a teleporter. Who drags, uses, turns
+-- or offers something that is not next to him then walks to it first, staff too, an
+-- item is dragged only when who drags it may act again, a diagonal
 -- step costs the same by mouse as on foot, and a monster keeps off a field that
 -- hurts it unless it is on its way to a target. A monster then wanders at random with
 -- nobody to attack and walks home when it has strayed, steps at random also where it

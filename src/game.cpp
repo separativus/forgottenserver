@@ -579,6 +579,39 @@ void Game::executeDeath(uint32_t creatureId)
 	}
 }
 
+namespace {
+
+/// The item id a client names when it drags a creature.
+constexpr uint16_t DRAGGED_CREATURE = 0x63;
+/// How far the old server let an item be thrown; staff puts it farther off without a throw.
+constexpr int32_t STAFF_THROW_RANGE = 6;
+
+/// Under the classic rules staff drags from afar and puts things at far places.
+bool dragsFromAfar(const Player* player) { return !tfs::walk::getRules().pushWalksThere && player->isAccessPlayer(); }
+
+/// How far staff reaches: what is next to him or in his view.
+bool isInReachOfStaff(const Player* player, const Position& pos)
+{
+	return pos.isInRange(player->getPosition(), 1, 1, 0) || player->canSee(pos);
+}
+
+/// What hangs on a wall hangs on its east or south side.
+bool isBehindWall(const Position& pos, const Tile* tile)
+{
+	if (!tile->hasFlag(TILESTATE_SUPPORTS_HANGABLE)) {
+		return false;
+	}
+	return tile->hasProperty(CONST_PROP_ISVERTICAL) ? pos.x < tile->getPosition().x : pos.y < tile->getPosition().y;
+}
+
+/// A use is refused because of the distance; another floor is too far away as well.
+bool isTooFarToUse(ReturnValue ret)
+{
+	return ret == RETURNVALUE_TOOFARAWAY || ret == RETURNVALUE_FIRSTGOUPSTAIRS || ret == RETURNVALUE_FIRSTGODOWNSTAIRS;
+}
+
+} // namespace
+
 void Game::playerMoveThing(uint32_t playerId, const Position& fromPos, uint16_t spriteId, uint8_t fromStackPos,
                            const Position& toPos, uint8_t count)
 {
@@ -602,6 +635,14 @@ void Game::playerMoveThing(uint32_t playerId, const Position& fromPos, uint16_t 
 	if (!thing) {
 		player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
 		return;
+	}
+
+	const bool byStaff = dragsFromAfar(player);
+	if (byStaff && fromPos.x != 0xFFFF && spriteId == DRAGGED_CREATURE) {
+		// he drags the creature and not what lies under it
+		if (Creature* creature = map.getTile(fromPos)->getTopVisibleCreature(player)) {
+			thing = creature;
+		}
 	}
 
 	if (Creature* movingCreature = thing->getCreature()) {
@@ -639,6 +680,11 @@ void Game::playerMoveThing(uint32_t playerId, const Position& fromPos, uint16_t 
 			return;
 		}
 
+		if (byStaff && (fromPos.x != 0xFFFF || toPos.x != 0xFFFF)) {
+			staffMoveItem(player, fromPos, spriteId, toPos, count, thing->getItem(), toCylinder);
+			return;
+		}
+
 		playerMoveItem(player, fromPos, spriteId, fromStackPos, toPos, count, thing->getItem(), toCylinder);
 	}
 }
@@ -669,8 +715,9 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
                               Tile* toTile)
 {
 	// under the classic rules staff drags a monster or an NPC from where he stands
+	const bool byStaff = dragsFromAfar(player);
 	const bool remote =
-	    !tfs::walk::getRules().pushWalksThere && player->isAccessPlayer() && !movingCreature->getPlayer();
+	    byStaff && !movingCreature->getPlayer() && isInReachOfStaff(player, movingCreature->getPosition());
 	if (!tfs::walk::getRules().pushWalksThere && !remote &&
 	    !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
 		// under the classic rules nobody walks to a creature to drag it
@@ -725,9 +772,10 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 	// check throw distance
 	const Position& movingCreaturePos = movingCreature->getPosition();
 	const Position& toPos = toTile->getPosition();
-	if ((movingCreaturePos.getDistanceX(toPos) > movingCreature->getThrowRange()) ||
-	    (movingCreaturePos.getDistanceY(toPos) > movingCreature->getThrowRange()) ||
-	    (movingCreaturePos.getDistanceZ(toPos) * 4 > movingCreature->getThrowRange())) {
+	const bool isFar = (movingCreaturePos.getDistanceX(toPos) > movingCreature->getThrowRange()) ||
+	                   (movingCreaturePos.getDistanceY(toPos) > movingCreature->getThrowRange()) ||
+	                   (movingCreaturePos.getDistanceZ(toPos) * 4 > movingCreature->getThrowRange());
+	if (byStaff ? !isInReachOfStaff(player, toPos) : isFar) {
 		player->sendCancelMessage(RETURNVALUE_DESTINATIONOUTOFREACH);
 		return;
 	}
@@ -737,7 +785,13 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 		return;
 	}
 
-	if (player != movingCreature) {
+	if (player != movingCreature && isFar) {
+		if (toTile->getTeleportItem()) {
+			// staff puts nobody else through a teleporter either; on a stair or a hole he stays
+			player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+			return;
+		}
+	} else if (player != movingCreature) {
 		if (!tfs::walk::getRules().pushTakesStairs &&
 		    (toTile->hasFlag(TILESTATE_FLOORCHANGE) || toTile->getTeleportItem())) {
 			// under the classic rules nobody is dragged up or down a floor or through a teleporter
@@ -775,7 +829,11 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 	const uint64_t lastStep = movingCreature->lastStep;
 	const uint32_t lastStepCost = movingCreature->lastStepCost;
 	ReturnValue ret;
-	if (player != movingCreature && !tfs::walk::getRules().pushTakesStairs) {
+	if (isFar) {
+		// staff puts it there, whatever stands there; only the tile has to exist
+		ret = RETURNVALUE_NOERROR;
+		map.moveCreature(*movingCreature, *toTile);
+	} else if (player != movingCreature && !tfs::walk::getRules().pushTakesStairs) {
 		// under the classic rules who is dragged by somebody else stays on the tile he is put on, also when a
 		// trap opens under him
 		ret = movingCreature->hasCondition(CONDITION_ROOT) ? RETURNVALUE_NOTPOSSIBLE
@@ -787,7 +845,7 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 		ret = internalMoveCreature(*movingCreature, *toTile);
 	}
 	// who moves himself by mouse makes a step
-	if (player != movingCreature && !tfs::walk::getRules().otherMovesHold) {
+	if ((player != movingCreature || isFar) && !tfs::walk::getRules().otherMovesHold) {
 		movingCreature->lastStep = lastStep;
 		movingCreature->lastStepCost = lastStepCost;
 	} else if (player == movingCreature && ret == RETURNVALUE_NOERROR && !tfs::walk::getRules().dragCostsAsWalk) {
@@ -958,7 +1016,7 @@ void Game::playerMoveItem(Player* player, const Position& fromPos, uint16_t spri
 		return;
 	}
 
-	if (!player->canDoAction()) {
+	if (tfs::walk::getRules().pushWaits && !player->canDoAction()) {
 		uint32_t delay = player->getNextActionTime();
 		SchedulerTask* task = createSchedulerTask(delay, [=, this, playerID = player->getID()]() {
 			playerMoveItemByPlayerID(playerID, fromPos, spriteId, fromStackPos, toPos, count);
@@ -1060,6 +1118,12 @@ void Game::playerMoveItem(Player* player, const Position& fromPos, uint16_t spri
 		}
 
 		if (!playerPos.isInRange(mapToPos, 1, 1, 0)) {
+			if (!tfs::walk::getRules().usesWalkThere) {
+				// under the classic rules nobody walks to a wall to hang something there
+				player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+				return;
+			}
+
 			Position walkPos = mapToPos;
 			if (vertical) {
 				walkPos.x++;
@@ -1131,6 +1195,75 @@ void Game::playerMoveItem(Player* player, const Position& fromPos, uint16_t spri
 
 	ReturnValue ret =
 	    internalMoveItem(fromCylinder, toCylinder, toIndex, item, count, nullptr, 0, player, nullptr, &fromPos, &toPos);
+	if (ret != RETURNVALUE_NOERROR) {
+		player->sendCancelMessage(ret);
+	}
+}
+
+void Game::staffMoveItem(Player* player, const Position& fromPos, uint16_t spriteId, const Position& toPos,
+                         uint8_t count, Item* item, Cylinder* toCylinder)
+{
+	const bool ontoMap = toPos.x != 0xFFFF;
+	if (fromPos.x != 0xFFFF && !isInReachOfStaff(player, fromPos)) {
+		player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+		return;
+	}
+
+	if (ontoMap && !isInReachOfStaff(player, toPos)) {
+		player->sendCancelMessage(RETURNVALUE_DESTINATIONOUTOFREACH);
+		return;
+	}
+
+	player->setNextActionTask(nullptr);
+
+	Cylinder* fromCylinder = internalGetCylinder(player, fromPos);
+	if (!fromCylinder || item->getClientID() != spriteId) {
+		player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+		return;
+	}
+
+	if (!item->isPushable() || item->hasAttribute(ITEM_ATTRIBUTE_UNIQUEID)) {
+		player->sendCancelMessage(RETURNVALUE_NOTMOVEABLE);
+		return;
+	}
+
+	// reach and floor are measured from the item, which may lie far from him
+	const Tile* fromTile = fromCylinder->getTile();
+	const Tile* toTile = toCylinder->getTile();
+	const Position& mapFromPos = fromTile->getPosition();
+	const Position& mapToPos = toTile->getPosition();
+
+	if (item->isHangable() &&
+	    (isBehindWall(player->getPosition(), fromTile) || isBehindWall(player->getPosition(), toTile))) {
+		player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+		return;
+	}
+
+	if (!item->isPickupable() && mapFromPos.z != mapToPos.z) {
+		player->sendCancelMessage(RETURNVALUE_DESTINATIONOUTOFREACH);
+		return;
+	}
+
+	uint32_t flags = 0;
+	if (ontoMap) {
+		if (mapFromPos.isInRange(mapToPos, STAFF_THROW_RANGE, STAFF_THROW_RANGE, 0)) {
+			if (!canThrowObjectTo(mapFromPos, mapToPos, true, false, STAFF_THROW_RANGE, STAFF_THROW_RANGE)) {
+				player->sendCancelMessage(RETURNVALUE_CANNOTTHROW);
+				return;
+			}
+		} else if (!item->isHangable() || !toTile->hasFlag(TILESTATE_SUPPORTS_HANGABLE)) {
+			// he puts it there, whatever stands there; only a hook holds no more than one thing
+			flags = FLAG_NOLIMIT;
+		}
+	}
+
+	uint8_t toIndex = 0;
+	if (!ontoMap) {
+		toIndex = (toPos.y & 0x40) ? toPos.z : static_cast<uint8_t>(toPos.y);
+	}
+
+	ReturnValue ret = internalMoveItem(fromCylinder, toCylinder, toIndex, item, count, nullptr, flags, player, nullptr,
+	                                   &fromPos, &toPos);
 	if (ret != RETURNVALUE_NOERROR) {
 		player->sendCancelMessage(ret);
 	}
@@ -2132,6 +2265,12 @@ void Game::playerUseItemEx(uint32_t playerId, const Position& fromPos, uint8_t f
 	}
 
 	if (ret != RETURNVALUE_NOERROR) {
+		if (!tfs::walk::getRules().usesWalkThere && isTooFarToUse(ret)) {
+			// under the classic rules nobody walks to what he uses
+			player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+			return;
+		}
+
 		if (ret == RETURNVALUE_TOOFARAWAY) {
 			Position itemPos = fromPos;
 			uint8_t itemStackPos = fromStackPos;
@@ -2211,6 +2350,12 @@ void Game::playerUseItem(uint32_t playerId, const Position& pos, uint8_t stackPo
 
 	ReturnValue ret = g_actions->canUse(player, pos);
 	if (ret != RETURNVALUE_NOERROR) {
+		if (!tfs::walk::getRules().usesWalkThere) {
+			// under the classic rules nobody walks to what he uses, and another floor is too far away as well
+			player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+			return;
+		}
+
 		if (ret == RETURNVALUE_TOOFARAWAY) {
 			std::vector<Direction> listDir;
 			if (player->getPathTo(pos, listDir, 0, 1, true, true)) {
@@ -2293,6 +2438,12 @@ void Game::playerUseWithCreature(uint32_t playerId, const Position& fromPos, uin
 	}
 
 	if (ret != RETURNVALUE_NOERROR) {
+		if (!tfs::walk::getRules().usesWalkThere && isTooFarToUse(ret)) {
+			// under the classic rules nobody walks to what he uses
+			player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+			return;
+		}
+
 		if (ret == RETURNVALUE_TOOFARAWAY) {
 			Position itemPos = fromPos;
 			uint8_t itemStackPos = fromStackPos;
@@ -2430,6 +2581,12 @@ void Game::playerRotateItem(uint32_t playerId, const Position& pos, uint8_t stac
 	}
 
 	if (pos.x != 0xFFFF && !pos.isInRange(player->getPosition(), 1, 1, 0)) {
+		if (!tfs::walk::getRules().usesWalkThere) {
+			// under the classic rules nobody walks to what he turns
+			player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+			return;
+		}
+
 		std::vector<Direction> listDir;
 		if (player->getPathTo(pos, listDir, 0, 1, true, true)) {
 			g_dispatcher.addTask([this, playerID = player->getID(), listDir = std::move(listDir)]() {
@@ -2621,6 +2778,13 @@ void Game::playerRequestTrade(uint32_t playerId, const Position& pos, uint8_t st
 	if (tradeItem->getClientID() != spriteId || !tradeItem->isPickupable() ||
 	    tradeItem->hasAttribute(ITEM_ATTRIBUTE_UNIQUEID)) {
 		player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
+		return;
+	}
+
+	if (!tfs::walk::getRules().usesWalkThere && tradeItem->getHoldingPlayer() != player) {
+		// under the classic rules he trades only what he carries
+		const bool isNear = tradeItem->getPosition().isInRange(player->getPosition(), 1, 1, 0);
+		player->sendCancelMessage(isNear ? RETURNVALUE_NOTPOSSIBLE : RETURNVALUE_TOOFARAWAY);
 		return;
 	}
 

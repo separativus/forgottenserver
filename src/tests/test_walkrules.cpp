@@ -2,6 +2,7 @@
 
 #include "../otpch.h"
 
+#include "../actions.h"
 #include "../combat.h"
 #include "../condition.h"
 #include "../configmanager.h"
@@ -25,10 +26,13 @@
 #include <boost/test/unit_test.hpp>
 #include <filesystem>
 #include <fstream>
+#include <list>
 
+extern Actions* g_actions;
 extern Events* g_events;
 extern Game g_game;
 extern MoveEvents* g_moveEvents;
+extern Spells* g_spells;
 
 namespace walk = tfs::walk;
 
@@ -202,7 +206,26 @@ struct Online
 	}
 	~Online() { g_game.removePlayer(&player); }
 
-	void drag(const Position& from, const Position& to) { g_game.playerMoveThing(player.getID(), from, 0, 0, to, 1); }
+	void drag(const Position& from, const Position& to, uint16_t spriteId = 0)
+	{
+		g_game.playerMoveThing(player.getID(), from, spriteId, 0, to, 1);
+	}
+	/// What he uses, turns or offers lies on top of its tile, above the ground, or in his bag.
+	void use(const Position& pos) { g_game.playerUseItem(player.getID(), pos, stackPos(pos), 0, 0); }
+	void useWith(const Position& pos, const Position& target)
+	{
+		g_game.playerUseItemEx(player.getID(), pos, stackPos(pos), 0, target, 0, 0);
+	}
+	void useWith(const Position& pos, const Creature& target)
+	{
+		g_game.playerUseWithCreature(player.getID(), pos, stackPos(pos), target.getID(), 0);
+	}
+	void rotate(const Position& pos) { g_game.playerRotateItem(player.getID(), pos, stackPos(pos), 0); }
+	void offer(const Position& pos, const Player& partner)
+	{
+		g_game.playerRequestTrade(player.getID(), pos, stackPos(pos), partner.getID(), 0);
+	}
+	static uint8_t stackPos(const Position& pos) { return pos.x == 0xFFFF ? 0 : 1; }
 	/// The drag has not happened yet: it waits for its time.
 	bool waits() const { return player.*access(ActionTask{}) != 0; }
 	/// He is on his way to the creature: the drag waits for the end of his walk.
@@ -324,7 +347,7 @@ private:
 	Parcel()
 	{
 		auto& types = Item::items.*access(ItemTypes{});
-		types.resize(BAG + 1);
+		types.resize(std::max<size_t>(types.size(), BAG + 1)); // a wall may stand already
 		for (uint16_t id : {PARCEL, BAG}) {
 			types[id].id = id;
 			types[id].moveable = true;
@@ -512,6 +535,150 @@ struct Ground
 	Tile* tile;
 	Item* item = new Item(Walker::GROUND);
 };
+
+/// A monster the game finds by its id.
+struct Target : Placed
+{
+	explicit Target(const Position& pos) : Placed{new Monster(new MonsterType()), pos}
+	{
+		creature->setID();
+		g_game.addMonster(creature->getMonster());
+	}
+	~Target() { g_game.removeMonster(creature->getMonster()); }
+};
+
+/// Open ground east and south of the start, for as long as a test needs room.
+struct Field
+{
+	Field()
+	{
+		for (uint16_t y = 100; y <= 102; ++y) {
+			for (uint16_t x = 103; x <= 109; ++x) {
+				grounds.emplace_back(Position{x, y, 7});
+			}
+		}
+		for (const Position& pos : {Position{102, 101, 7}, Position{101, 102, 7}, Position{102, 102, 7}}) {
+			grounds.emplace_back(pos);
+		}
+	}
+	std::list<Ground> grounds;
+};
+
+/// A wall that runs north and south with a hook on its east side, or east and west with one on its south side, for as
+/// long as it stands there.
+struct Hook
+{
+	explicit Hook(const Position& pos, bool vertical = true) : tile{*g_game.map.getTile(pos)}
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(HOOK + 1);
+		types[HOOK].id = HOOK;
+		types[HOOK].blockSolid = true;
+		types[HOOK].isVertical = vertical;
+		types[HOOK].isHorizontal = !vertical;
+		item = new Item(HOOK);
+		tile.addThing(item);
+	}
+	~Hook() { tile.removeThing(item, 1); }
+
+	static constexpr uint16_t HOOK = 111;
+	Tile& tile;
+	Item* item;
+};
+
+/// What a parcel is like in one test, and no longer.
+struct ParcelType
+{
+	ParcelType() : before{type()} {}
+	~ParcelType()
+	{
+		type().moveable = before.moveable;
+		type().pickupable = before.pickupable;
+		type().useable = before.useable;
+		type().rotatable = before.rotatable;
+		type().rotateTo = before.rotateTo;
+		type().stackable = before.stackable;
+		type().isHangable = before.isHangable;
+	}
+	static ItemType& type()
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(std::max<size_t>(types.size(), Parcel::BAG + 1));
+		return types[Parcel::PARCEL];
+	}
+
+	struct Flags
+	{
+		explicit Flags(const ItemType& type) :
+		    moveable{type.moveable},
+		    pickupable{type.pickupable},
+		    useable{type.useable},
+		    rotatable{type.rotatable},
+		    rotateTo{type.rotateTo},
+		    stackable{type.stackable},
+		    isHangable{type.isHangable}
+		{}
+		bool moveable, pickupable, useable, rotatable;
+		uint16_t rotateTo;
+		bool stackable, isHangable;
+	} before;
+};
+
+/// Somebody in the game with a session, so that he sees the map around him and what he is told can be read.
+struct Actor
+{
+	explicit Actor(const Position& pos, bool staff = false) : body{pos, session}, online{body.player, 2}
+	{
+		if (staff) {
+			body.group.access = true;
+			body.group.flags = PlayerFlag_CanPushAllCreatures;
+		}
+		if (!g_spells) {
+			g_spells = new Spells();
+		}
+		if (!g_actions) {
+			g_actions = new Actions();
+		}
+	}
+	/// He has just used an item or made a step: what is refused is refused at once, what is not may wait.
+	void isBusy() { body.player.setNextAction(OTSYS_TIME() + 1000); }
+	bool stays() const { return !online.waits() && !online.walksThere(); }
+	/// Whether he was told this since the last question.
+	bool isTold(const std::string& text)
+	{
+		const auto& out = session->getCurrentBuffer();
+		if (!out) {
+			return false;
+		}
+		const std::string all{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+		const size_t from = std::min(read, all.size());
+		read = all.size();
+		return all.find(text, from) != std::string::npos;
+	}
+
+	ProtocolGame_ptr session = std::make_shared<ProtocolGame>(nullptr);
+	Pusher body;
+	Online online;
+	size_t read = 0;
+};
+
+/// The item is used on something: next to who uses it, as a rope, or in his sight, as a rune.
+void giveAction(Item* item, bool fromAfar)
+{
+	auto action = new Action(nullptr);
+	action->setAllowFarUse(fromAfar);
+	g_actions->clear(false);
+	g_actions->addActionId(action, 4711);
+	g_actions->registerLuaEvent(action);
+	g_actions->clearActionIdRange(action);
+	item->setActionId(4711);
+}
+
+const std::string tooFar = "You are too far away.";
+const std::string cannotThrow = "You cannot throw there.";
+const std::string outOfReach = "Destination is out of range.";
+const std::string notPossible = "Sorry, not possible.";
+const std::string notMoveable = "You cannot move this object.";
 
 /// A monster behind whom the lair's monster fights, whose summon that one is. It comes into sight, or it stood there
 /// when the lair's monster was made its summon.
@@ -884,24 +1051,6 @@ BOOST_FIXTURE_TEST_CASE(test_modern_item_drag_from_a_distance_walks_there_first,
 	BOOST_TEST(parcel.item->getPosition() == twoEast);
 }
 
-BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_a_monster_and_an_npc_from_a_distance_at_once, ClassicWalker)
-{
-	group.access = true;
-	Online gamemaster{player, 1};
-	player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
-	for (Creature* creature : std::initializer_list<Creature*>{new Monster(new MonsterType()), new Npc("Carl")}) {
-		// two tiles off, and one tile off on another floor
-		for (const auto& [from, to] : {std::pair{twoEast, east}, std::pair{upstairs, upstairsEast}}) {
-			Placed placed{creature, from};
-			gamemaster.drag(from, to);
-			BOOST_TEST(creature->getPosition() == to);
-			BOOST_TEST(!gamemaster.walksThere());
-			BOOST_TEST(!gamemaster.waits());
-			BOOST_TEST(player.getPosition() == start);
-		}
-	}
-}
-
 BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_player_from_a_distance, ClassicWalker)
 {
 	auto session = std::make_shared<ProtocolGame>(nullptr);
@@ -932,18 +1081,21 @@ BOOST_FIXTURE_TEST_CASE(test_classic_tutor_drags_no_monster_from_a_distance, Cla
 	BOOST_TEST(!tutor.waits());
 }
 
-// Staff drags a monster or an NPC from afar; an item he drags no more than anybody.
-BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_item_from_a_distance, ClassicWalker)
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_a_monster_and_an_npc_from_a_distance_at_once, ClassicWalker)
 {
-	group.access = true;
-	Online gamemaster{player, 1};
-	// two tiles off, and one tile off on another floor
-	for (const Position& pos : {twoEast, upstairs}) {
-		Parcel parcel{pos};
-		gamemaster.drag(pos, east);
-		BOOST_TEST(parcel.item->getPosition() == pos);
-		BOOST_TEST(!gamemaster.walksThere());
-		BOOST_TEST(!gamemaster.waits());
+	Field field;
+	Actor gamemaster{southEast, true};
+	gamemaster.isBusy();
+	for (Creature* creature : std::initializer_list<Creature*>{new Monster(new MonsterType()), new Npc("Carl")}) {
+		// some tiles off, and one tile off on another floor
+		for (const auto& [from, to] :
+		     {std::pair{Position{104, 101, 7}, Position{105, 101, 7}}, std::pair{upstairs, upstairsEast}}) {
+			Placed placed{creature, from};
+			gamemaster.online.drag(from, to);
+			BOOST_TEST(creature->getPosition() == to);
+			BOOST_TEST(gamemaster.stays());
+			BOOST_TEST(gamemaster.body.player.getPosition() == southEast);
+		}
 	}
 }
 
@@ -951,16 +1103,570 @@ BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_nobody_from_a_distance_ont
                         ClassicWalker)
 {
 	Passages passages;
-	teleport(twoEast);
-	group.access = true;
-	Online gamemaster{player, 1};
+	teleport(southEast);
+	Actor gamemaster{twoEast, true};
 	Placed placed{new Npc("Carl"), start};
 	for (const auto& [way, end] : passages.ways) {
-		gamemaster.drag(start, way);
+		gamemaster.online.drag(start, way);
 		BOOST_TEST(placed.creature->getPosition() == start);
 	}
-	gamemaster.drag(start, east); // and where it may stand, it goes
+	gamemaster.online.drag(start, east); // and where it may stand, it goes
 	BOOST_TEST(placed.creature->getPosition() == east);
+}
+
+// The view of a 7.x client ends nine tiles east of the player.
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_nothing_out_of_his_view, ClassicWalker)
+{
+	const Position edge{110, 101, 7}, unseen{111, 101, 7}, beyond{112, 101, 7};
+	Ground a{edge}, b{unseen}, c{beyond};
+	Actor gamemaster{southEast, true};
+	{
+		Placed placed{new Monster(new MonsterType()), unseen};
+		gamemaster.online.drag(unseen, beyond);
+		BOOST_TEST(placed.creature->getPosition() == unseen);
+		BOOST_TEST(gamemaster.isTold(tooFar));
+		gamemaster.online.drag(unseen, edge);
+		BOOST_TEST(placed.creature->getPosition() == unseen);
+		BOOST_TEST(gamemaster.isTold(tooFar));
+	}
+	{
+		Placed placed{new Monster(new MonsterType()), edge};
+		gamemaster.online.drag(edge, unseen);
+		BOOST_TEST(placed.creature->getPosition() == edge);
+		BOOST_TEST(gamemaster.isTold(outOfReach));
+	}
+	{
+		Parcel parcel{unseen};
+		gamemaster.online.drag(unseen, edge);
+		BOOST_TEST(parcel.item->getPosition() == unseen);
+		BOOST_TEST(gamemaster.isTold(tooFar));
+	}
+	{
+		Parcel parcel{edge};
+		gamemaster.online.drag(edge, unseen);
+		BOOST_TEST(parcel.item->getPosition() == edge);
+		BOOST_TEST(gamemaster.isTold(outOfReach));
+	}
+	gamemaster.online.drag(southEast, unseen);
+	BOOST_TEST(gamemaster.body.player.getPosition() == southEast);
+	BOOST_TEST(gamemaster.isTold(outOfReach));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_an_item_from_a_distance_at_once, ClassicWalker)
+{
+	Field field;
+	Actor gamemaster{southEast, true};
+	gamemaster.isBusy();
+	// some tiles off, and one tile off on another floor
+	for (const auto& [from, to] :
+	     {std::pair{Position{104, 101, 7}, Position{105, 102, 7}}, std::pair{upstairs, upstairsEast}}) {
+		Parcel parcel{from};
+		gamemaster.online.drag(from, to);
+		BOOST_TEST(parcel.item->getPosition() == to);
+		BOOST_TEST(gamemaster.stays());
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_an_item_from_a_distance_into_his_bag, ClassicWalker)
+{
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel inside{gamemaster.body.player};
+	Parcel parcel{Position{108, 101, 7}};
+	gamemaster.online.drag({108, 101, 7}, Parcel::inTheBag);
+	BOOST_TEST(parcel.item->getHoldingPlayer() == &gamemaster.body.player);
+	Parcel heavy{Position{108, 101, 7}};
+	gamemaster.body.group.flags |= PlayerFlag_CannotPickupItem; // as the group gamemaster has it
+	gamemaster.online.drag({108, 101, 7}, Parcel::inTheBag);
+	BOOST_TEST((heavy.item->getPosition() == Position{108, 101, 7}));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_part_of_a_stack_from_a_distance, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel parcel{Position{104, 101, 7}};
+	type.type().stackable = true;
+	parcel.item->setItemCount(10);
+	gamemaster.online.drag({104, 101, 7}, {105, 101, 7});
+	BOOST_TEST(parcel.item->getItemCount() == 9);
+	Item* moved = g_game.map.getTile(105, 101, 7)->getTopDownItem();
+	BOOST_REQUIRE(moved);
+	BOOST_TEST(moved->getItemCount() == 1);
+	g_game.internalRemoveItem(moved);
+	parcel.item->setItemCount(1);
+}
+
+// How far he throws is measured from the item, as on the old server: six tiles. Farther off he puts it, and to
+// another floor, whatever is in between or stands there.
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_an_item_at_a_far_place, ClassicWalker)
+{
+	const Position from{109, 101, 7}, six{103, 101, 7}, seven{102, 101, 7};
+	Field field;
+	Actor gamemaster{southEast, true};
+	Ground above{{109, 101, 6}}; // nothing flies over the wall
+	Wall wall{{106, 101, 7}};
+	Parcel parcel{from};
+	gamemaster.online.drag(from, six);
+	BOOST_TEST(parcel.item->getPosition() == from);
+	BOOST_TEST(gamemaster.isTold(cannotThrow));
+	gamemaster.online.drag(from, seven);
+	BOOST_REQUIRE(parcel.item->getPosition() == seven);
+	gamemaster.online.drag(seven, upstairs);
+	BOOST_REQUIRE(parcel.item->getPosition() == upstairs);
+	Wall solid{seven};
+	gamemaster.online.drag(upstairs, seven);
+	BOOST_TEST(parcel.item->getPosition() == seven);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_an_item_from_his_bag_at_a_far_place, ClassicWalker)
+{
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel parcel{gamemaster.body.player};
+	gamemaster.online.drag(Parcel::inTheBag, {109, 101, 7});
+	BOOST_TEST((parcel.item->getPosition() == Position{109, 101, 7}));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_item_that_cannot_be_picked_up_to_another_floor, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel parcel{upstairs};
+	type.type().pickupable = false;
+	gamemaster.online.drag(upstairs, east); // the floor he stands on, and not the one it lies on
+	BOOST_TEST(parcel.item->getPosition() == upstairs);
+	BOOST_TEST(gamemaster.isTold(outOfReach));
+	gamemaster.online.drag(upstairs, upstairsEast);
+	BOOST_TEST(parcel.item->getPosition() == upstairsEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_fixed_item_no_quest_item_and_no_other_item_than_he_named,
+                        ClassicWalker)
+{
+	const Position from{104, 101, 7}, to{105, 101, 7};
+	ParcelType type;
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel parcel{from};
+	gamemaster.online.drag(from, to, 1); // another item lay there when he took it
+	BOOST_TEST(parcel.item->getPosition() == from);
+	BOOST_TEST(gamemaster.isTold(notPossible));
+	type.type().moveable = false;
+	gamemaster.online.drag(from, to);
+	BOOST_TEST(parcel.item->getPosition() == from);
+	BOOST_TEST(gamemaster.isTold(notPossible));
+	type.type().moveable = true;
+	parcel.item->setUniqueId(4711);
+	gamemaster.online.drag(from, to);
+	BOOST_TEST(parcel.item->getPosition() == from);
+	BOOST_TEST(gamemaster.isTold(notMoveable));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_takes_and_hangs_nothing_from_behind_the_wall, ClassicWalker)
+{
+	const Position wall{105, 102, 7}, floor{103, 101, 7};
+	ParcelType type;
+	Field field;
+	for (const auto& [vertical, behind, front] : {std::tuple{true, Position{103, 102, 7}, Position{108, 102, 7}},
+	                                              std::tuple{false, Position{107, 100, 7}, Position{107, 102, 7}}}) {
+		Hook hook{wall, vertical};
+		Parcel picture{wall};
+		type.type().isHangable = true;
+		{
+			Actor gamemaster{behind, true};
+			gamemaster.online.drag(wall, floor);
+			BOOST_TEST(picture.item->getPosition() == wall);
+			BOOST_TEST(gamemaster.isTold(notPossible));
+		}
+		Actor gamemaster{front, true};
+		gamemaster.online.drag(wall, floor);
+		BOOST_REQUIRE(picture.item->getPosition() == floor);
+		gamemaster.online.drag(floor, wall);
+		BOOST_REQUIRE(picture.item->getPosition() == wall);
+		gamemaster.online.drag(wall, floor);
+		Actor other{behind, true};
+		other.online.drag(floor, wall);
+		BOOST_TEST(picture.item->getPosition() == floor);
+		BOOST_TEST(other.isTold(notPossible));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_hangs_an_item_from_another_floor_without_picking_it_up, ClassicWalker)
+{
+	const Position wall{105, 101, 7};
+	ParcelType type;
+	Field field;
+	Hook hook{wall};
+	Actor gamemaster{{108, 101, 7}, true};
+	Parcel inside{gamemaster.body.player};
+	Parcel picture{upstairsEast};
+	type.type().isHangable = true;
+	gamemaster.online.drag(upstairsEast, wall);
+	BOOST_TEST(picture.item->getPosition() == wall);
+	BOOST_TEST(!picture.item->getHoldingPlayer());
+	BOOST_TEST(gamemaster.stays());
+
+	// the one hook holds one of them: the other is taken off, as when a player hangs one
+	Parcel second{upstairsEast};
+	gamemaster.online.drag(upstairsEast, wall);
+	BOOST_TEST(second.item->getPosition() == wall);
+	BOOST_TEST(picture.item->getPosition() == upstairsEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_a_monster_off_its_loot_from_a_distance, ClassicWalker)
+{
+	constexpr uint16_t CREATURE = 0x63; // what a client names when it drags a creature
+	const Position from{104, 101, 7}, to{105, 101, 7};
+	Field field;
+	Actor gamemaster{southEast, true};
+	Placed placed{new Monster(new MonsterType()), from};
+	Parcel loot{from};
+	gamemaster.online.drag(from, to, CREATURE);
+	BOOST_TEST(placed.creature->getPosition() == to);
+	BOOST_TEST(loot.item->getPosition() == from);
+
+	gamemaster.online.drag(to, from, CREATURE);
+	gamemaster.online.drag(from, to); // a client that takes the loot first
+	BOOST_TEST(loot.item->getPosition() == to);
+	BOOST_TEST(placed.creature->getPosition() == from);
+	gamemaster.online.drag(from, to);
+	BOOST_TEST(placed.creature->getPosition() == to);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_a_creature_at_a_far_place, ClassicWalker)
+{
+	const Position from{104, 101, 7};
+	Field field;
+	Actor gamemaster{southEast, true};
+	Wall solid{{109, 101, 7}};
+	Placed occupant{new Monster(new MonsterType()), {108, 101, 7}};
+	for (Creature* creature : std::initializer_list<Creature*>{new Monster(new MonsterType()), new Npc("Carl")}) {
+		for (const Position& to : {Position{106, 101, 7}, upstairs, Position{109, 101, 7}, Position{108, 101, 7}}) {
+			Placed placed{creature, from};
+			gamemaster.online.drag(from, to);
+			BOOST_TEST(creature->getPosition() == to);
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_only_himself_through_a_teleporter_far_off, ClassicWalker)
+{
+	Passages passages;
+	Actor gamemaster{southEast, true};
+	{
+		Placed placed{new Monster(new MonsterType()), twoEast};
+		gamemaster.online.drag(twoEast, passages.teleporter);
+		BOOST_TEST(placed.creature->getPosition() == twoEast);
+		BOOST_TEST(gamemaster.isTold(notPossible));
+		// and on a hole or a stair it stays
+		gamemaster.online.drag(twoEast, passages.hole);
+		BOOST_TEST(placed.creature->getPosition() == passages.hole);
+	}
+	{
+		Placed placed{new Monster(new MonsterType()), twoEast};
+		gamemaster.online.drag(twoEast, passages.stair);
+		BOOST_TEST(placed.creature->getPosition() == passages.stair);
+	}
+	gamemaster.online.drag(southEast, passages.teleporter);
+	BOOST_TEST(gamemaster.body.player.getPosition() == passages.teleporterEnd);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_himself_at_a_far_place, ClassicWalker)
+{
+	const Position far{108, 101, 7};
+	Field field;
+	Actor gamemaster{southEast, true};
+	gamemaster.body.player.*access(LastStep{}) = OTSYS_TIME() - 10000;
+	gamemaster.isBusy();
+	gamemaster.online.drag(southEast, far);
+	BOOST_REQUIRE(gamemaster.body.player.getPosition() == far);
+	BOOST_TEST(gamemaster.body.player.getWalkDelay() <= 0); // a teleport is no step
+	gamemaster.online.drag(far, upstairsEast);
+	BOOST_TEST(gamemaster.body.player.getPosition() == upstairsEast);
+}
+
+// The old server's staff did this too (Game::onPrepareMoveThing, game.cpp:1473-1486).
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_puts_a_player_next_to_him_at_a_far_place, ClassicWalker)
+{
+	Field field;
+	Actor gamemaster{southEast, true};
+	standStill();
+	gamemaster.online.drag(start, {109, 101, 7});
+	BOOST_REQUIRE((player.getPosition() == Position{109, 101, 7}));
+	BOOST_TEST(player.getWalkDelay() <= 0);
+	gamemaster.online.drag({109, 101, 7}, start); // and not from there: he is not next to him
+	BOOST_TEST((player.getPosition() == Position{109, 101, 7}));
+	BOOST_TEST(gamemaster.isTold(tooFar));
+	teleport(start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_player_and_tutor_put_nothing_at_a_far_place, ClassicWalker)
+{
+	for (const uint64_t flags : {uint64_t{0}, uint64_t{PlayerFlag_TalkOrangeHelpChannel | PlayerFlag_CannotBeMuted}}) {
+		Actor actor{southEast};
+		actor.body.group.flags = flags;
+		Field field;
+		Placed placed{new Monster(new MonsterType()), twoEast};
+		standStill();
+		for (const Position& from : {start, twoEast, southEast}) {
+			actor.online.drag(from, {105, 101, 7});
+			BOOST_TEST(actor.isTold(outOfReach));
+			BOOST_TEST(g_game.map.getTile(from)->getCreatureCount() == 1);
+		}
+		Parcel parcel{Position{104, 101, 7}};
+		actor.online.drag({104, 101, 7}, {105, 101, 7});
+		BOOST_TEST((parcel.item->getPosition() == Position{104, 101, 7}));
+		BOOST_TEST(actor.isTold(tooFar));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_gamemaster_walks_to_the_item_he_drags_and_puts_nobody_far_off, ModernWalker)
+{
+	Field field;
+	Actor gamemaster{southEast, true};
+	Parcel parcel{Position{104, 101, 7}};
+	gamemaster.online.drag({104, 101, 7}, {105, 101, 7});
+	BOOST_TEST(gamemaster.online.walksThere());
+	BOOST_TEST((parcel.item->getPosition() == Position{104, 101, 7}));
+	push(start, {105, 101, 7}, gamemaster.body.player);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(gamemaster.isTold(outOfReach));
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_item_drag_does_not_wait_for_the_player, ClassicWalker)
+{
+	Field field;
+	Actor actor{southEast};
+	actor.isBusy();
+	{
+		Parcel parcel{east};
+		actor.online.drag(east, twoEast);
+		BOOST_TEST(parcel.item->getPosition() == twoEast);
+		BOOST_TEST(!actor.online.waits());
+	}
+	Parcel parcel{actor.body.player};
+	actor.online.drag(Parcel::inTheBag, twoEast);
+	BOOST_TEST(parcel.item->getPosition() == twoEast);
+	BOOST_TEST(!actor.online.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_item_drag_waits_for_the_player, ModernWalker)
+{
+	Actor actor{southEast};
+	actor.isBusy();
+	Parcel parcel{east};
+	actor.online.drag(east, twoEast);
+	BOOST_TEST(parcel.item->getPosition() == east);
+	BOOST_TEST(actor.online.waits());
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_use_from_a_distance_is_refused_at_once, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor actor{southEast};
+	Target target{{104, 102, 7}};
+	// some tiles off, and one tile off on another floor
+	for (const Position& far : {Position{104, 101, 7}, upstairs}) {
+		Parcel parcel{far};
+		type.type().useable = false;
+		actor.online.use(far);
+		BOOST_TEST(actor.isTold(tooFar));
+		type.type().rotatable = true;
+		type.type().rotateTo = Parcel::PARCEL;
+		actor.online.rotate(far);
+		BOOST_TEST(actor.isTold(tooFar));
+		type.type().useable = true;
+		actor.online.useWith(far, east);
+		BOOST_TEST(actor.isTold(tooFar));
+		actor.online.useWith(far, *target.creature);
+		BOOST_TEST(actor.isTold(tooFar));
+		actor.isBusy();
+		actor.online.useWith(far, east);
+		BOOST_TEST(actor.isTold(tooFar));
+		BOOST_TEST(actor.stays());
+		BOOST_TEST(parcel.item->getPosition() == far);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_use_on_something_far_off_is_refused_and_picks_nothing_up, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor actor{southEast};
+	Parcel inside{actor.body.player};
+	Parcel parcel{twoEast};
+	Target target{{104, 101, 7}};
+	type.type().useable = true;
+	giveAction(parcel.item, false);
+	actor.online.useWith(twoEast, {105, 101, 7});
+	BOOST_TEST(actor.isTold(tooFar));
+	actor.online.useWith(twoEast, *target.creature);
+	BOOST_TEST(actor.isTold(tooFar));
+	BOOST_TEST(actor.stays());
+	BOOST_TEST(parcel.item->getPosition() == twoEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_use_that_is_refused_for_another_reason_is_told_that_reason, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor actor{southEast};
+	Parcel inside{actor.body.player};
+	type.type().useable = true;
+	Target target{{105, 101, 7}};
+	{
+		giveAction(inside.item, true);
+		Wall wall{{103, 101, 7}};
+		actor.online.useWith(Parcel::inTheBag, {105, 101, 7});
+		BOOST_TEST(actor.isTold(cannotThrow));
+		actor.online.useWith(Parcel::inTheBag, *target.creature);
+		BOOST_TEST(actor.isTold(cannotThrow));
+	}
+	inside.item->removeAttribute(ITEM_ATTRIBUTE_ACTIONID);
+
+	auto rune = new RuneSpell(nullptr);
+	rune->setRuneItemId(Parcel::PARCEL);
+	rune->setAllowFarUse(true);
+	rune->setNeedTarget(true);
+	g_spells->registerRuneLuaEvent(rune);
+	actor.online.useWith(Parcel::inTheBag, Parcel::inTheBag);
+	BOOST_TEST(actor.isTold("You can only use it on creatures."));
+	actor.body.group.flags = PlayerFlag_CannotUseSpells; // as the group gamemaster has it
+	actor.online.useWith(Parcel::inTheBag, east);
+	BOOST_TEST(actor.isTold("You cannot use this object."));
+	actor.online.useWith(Parcel::inTheBag, *target.creature);
+	BOOST_TEST(actor.isTold("You cannot use this object."));
+	g_spells->clear(false);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_use_within_reach_still_works, ClassicWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor actor{southEast};
+	Parcel parcel{twoEast};
+	actor.isBusy(); // what is not refused waits for him
+	type.type().useable = false;
+	actor.online.use(twoEast);
+	BOOST_TEST(actor.online.waits());
+	actor.body.player.*access(ActionTask{}) = 0;
+	type.type().useable = true;
+	giveAction(parcel.item, false);
+	actor.online.useWith(twoEast, start);
+	BOOST_TEST(actor.online.waits());
+	actor.body.player.*access(ActionTask{}) = 0;
+
+	// a rune is used on what is in sight
+	giveAction(parcel.item, true);
+	actor.online.useWith(twoEast, {105, 101, 7});
+	BOOST_TEST(actor.online.waits());
+	BOOST_TEST(!actor.online.walksThere());
+	actor.body.player.*access(ActionTask{}) = 0;
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_use_from_a_distance_walks_there_first, ModernWalker)
+{
+	const Position far{104, 101, 7};
+	ParcelType type;
+	Field field;
+	Actor actor{southEast};
+	Online partner{player, 1};
+	Parcel parcel{far};
+	const auto walks = [&actor] {
+		const bool result = actor.online.walksThere();
+		actor.body.player.onWalkComplete(); // he has arrived
+		return result;
+	};
+	actor.online.use(far);
+	BOOST_TEST(walks());
+	type.type().rotatable = true;
+	type.type().rotateTo = Parcel::PARCEL;
+	actor.online.rotate(far);
+	BOOST_TEST(walks());
+	actor.online.offer(far, player);
+	BOOST_TEST(walks());
+	type.type().useable = true;
+	actor.online.useWith(far, east);
+	BOOST_TEST(walks());
+	Target target{{104, 102, 7}};
+	actor.online.useWith(far, *target.creature);
+	BOOST_TEST(walks());
+
+	// and picks up what lies next to him before he goes to what he uses it on
+	Parcel inside{actor.body.player};
+	Parcel near{twoEast};
+	giveAction(near.item, false);
+	actor.online.useWith(twoEast, far);
+	BOOST_TEST(walks());
+	BOOST_TEST(near.item->getHoldingPlayer() == &actor.body.player);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_trade_is_offered_only_with_what_the_player_carries, ClassicWalker)
+{
+	Field field;
+	Actor actor{southEast};
+	Online partner{player, 1};
+	for (const auto& [pos, answer] : {std::pair{Position{104, 101, 7}, tooFar}, std::pair{upstairs, tooFar},
+	                                  std::pair{twoEast, notPossible}}) {
+		Parcel parcel{pos};
+		actor.online.offer(pos, player);
+		BOOST_TEST(actor.isTold(answer));
+		BOOST_TEST(actor.stays());
+		BOOST_TEST(actor.body.player.getTradeState() == TRADE_NONE);
+	}
+	Parcel parcel{actor.body.player};
+	actor.online.offer(Parcel::inTheBag, player);
+	BOOST_TEST(actor.body.player.getTradeState() == TRADE_INITIATED);
+	g_game.internalCloseTrade(&actor.body.player);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_trade_is_offered_with_what_lies_next_to_the_player, ModernWalker)
+{
+	Actor actor{southEast};
+	Online partner{player, 1};
+	Parcel parcel{twoEast};
+	actor.online.offer(twoEast, player);
+	BOOST_TEST(actor.body.player.getTradeState() == TRADE_INITIATED);
+	g_game.internalCloseTrade(&actor.body.player);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_hanging_on_a_wall_far_off_is_refused_and_picks_nothing_up, ClassicWalker)
+{
+	const Position wall{105, 101, 7}, front{107, 101, 7}, next{108, 101, 7};
+	ParcelType type;
+	Field field;
+	Actor actor{front};
+	Hook hook{wall};
+	Parcel inside{actor.body.player};
+	Parcel picture{next};
+	type.type().isHangable = true;
+	actor.online.drag(next, wall);
+	BOOST_TEST(actor.isTold(tooFar));
+	BOOST_TEST(picture.item->getPosition() == next);
+	actor.online.drag(Parcel::inTheBag, wall);
+	BOOST_TEST(actor.isTold(tooFar));
+	BOOST_TEST(inside.item->getHoldingPlayer() == &actor.body.player);
+	BOOST_TEST(actor.stays());
+
+	BOOST_REQUIRE(g_game.internalTeleport(&actor.body.player, {106, 101, 7}) == RETURNVALUE_NOERROR);
+	actor.online.drag(Parcel::inTheBag, wall);
+	BOOST_TEST(inside.item->getPosition() == wall);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_hanging_on_a_wall_far_off_walks_there_first, ModernWalker)
+{
+	ParcelType type;
+	Field field;
+	Actor actor{{108, 101, 7}};
+	Hook hook{{105, 101, 7}};
+	Parcel picture{actor.body.player};
+	type.type().isHangable = true;
+	actor.online.drag(Parcel::inTheBag, {105, 101, 7});
+	BOOST_TEST(actor.online.walksThere());
 }
 
 BOOST_FIXTURE_TEST_CASE(test_modern_gamemaster_walks_to_the_monster_he_drags_too, ModernWalker)

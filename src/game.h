@@ -327,6 +327,9 @@ public:
 	                              const Position& toPos, uint8_t count);
 	void playerMoveItem(Player* player, const Position& fromPos, uint16_t spriteId, uint8_t fromStackPos,
 	                    const Position& toPos, uint8_t count, Item* item, Cylinder* toCylinder);
+	/// A drag of an item by staff under the classic rules, from the map or onto it.
+	void staffMoveItem(Player* player, const Position& fromPos, uint16_t spriteId, const Position& toPos, uint8_t count,
+	                   Item* item, Cylinder* toCylinder);
 	void playerMove(uint32_t playerId, Direction direction);
 	void playerCreatePrivateChannel(uint32_t playerId);
 	void playerChannelInvite(uint32_t playerId, const std::string& name);

@@ -45,8 +45,18 @@ namespace {
 // game.cpp:1468-1478, the FIXY branch; into a container or a slot
 // game.cpp:1757-1762 and 1898-1903). Only staff with accessremote (4 in
 // config.lua) dragged a monster, an NPC or an item from afar, and nobody a
-// player; here staff is who has a group with access, and drags a monster or an
-// NPC from afar and no item. Who dragged himself waited for one step time in
+// player. Where staff dragged a thing farther than its throw range, one tile
+// for a creature and six for an item, both measured from the thing, or to
+// another floor, Game::teleport put it there and asked only for a tile
+// (game.cpp:1479-1486, 3737); so it moved also itself and a player next to it.
+// Here staff is who has a group with access, and it has to see both places.
+// Who used or turned something farther than one tile off or on another floor,
+// or used something on such a place, was told "Too far away." and never walked
+// (Actions::canUse, actions.cpp:181-193, 268-271, 375-404;
+// Game::playerRotateItem, game.cpp:5814-5817); and only what a player carried
+// was traded (Game::playerRequestTrade, game.cpp:5861-5870, with
+// Player::removeItem, player.cpp:1081-1127). Hanging was a throw there; here
+// the wall has to be next to him. Who dragged himself waited for one step time in
 // every direction (protocol76.cpp:1491-1492, Protocol::sleepTillMove,
 // protocol.cpp:55-68). No field kept a monster off a tile: a tile was asked for
 // a stair, a hole, a teleporter, a protection zone, solid things and creatures
@@ -84,9 +94,9 @@ namespace {
 // and stood next to its target stepped around it (Monster::reThink,
 // monster.cpp:957, 1001, 1025-1033).
 constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false, false, false, false, false,
-                             false, false};
+                             false, false, false};
 constexpr Rules modernRules{false, 3, std::numeric_limits<int32_t>::max(), 1500, true, true, true, true, true, true,
-                            true, true, true, true, true, true};
+                            true, true, true, true, true, true, true};
 
 } // namespace
 
