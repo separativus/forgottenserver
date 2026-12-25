@@ -253,6 +253,7 @@ private:
 	// tiles
 	void sendMapDescription(const Position& pos);
 
+	bool misplacesNewTopItem() const;
 	void sendAddTileItem(const Position& pos, uint32_t stackpos, const Item* item);
 	void sendUpdateTileItem(const Position& pos, uint32_t stackpos, const Item* item);
 	void sendRemoveTileThing(const Position& pos, uint32_t stackpos);

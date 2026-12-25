@@ -2192,6 +2192,13 @@ void ProtocolGame::sendMapDescription(const Position& pos)
 	writeToOutputBuffer(msg);
 }
 
+// The 7.x 0x6A carries no stackpos, so the client finds the place of a new
+// always-on-top item (border, pool, ladder) by itself. The CipSoft client does it
+// as Tile::addThing does. The OTClient builds do not, each in its own way, and
+// what the engine names by stackpos later would be another item there: they get
+// the tile instead. A protocol with a stackpos in 0x6A does not need this.
+bool ProtocolGame::misplacesNewTopItem() const { return player->getOperatingSystem() >= CLIENTOS_OTCLIENT_LINUX; }
+
 void ProtocolGame::sendAddTileItem(const Position& pos, uint32_t, const Item* item)
 {
 	if (!canSee(pos)) {
@@ -2234,6 +2241,12 @@ void ProtocolGame::sendRemoveTileThing(const Position& pos, uint32_t stackpos)
 void ProtocolGame::sendUpdateTileCreature(const Position& pos, uint32_t stackpos, const Creature* creature)
 {
 	if (!canSee(pos)) {
+		return;
+	}
+
+	if (stackpos >= MAX_STACKPOS) {
+		// No stackpos to name it by: resend the tile (see sendCreatureTurn).
+		sendUpdateTile(creature->getTile(), pos);
 		return;
 	}
 

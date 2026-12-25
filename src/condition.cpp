@@ -1618,18 +1618,6 @@ uint32_t ConditionSpeed::getIcons() const
 	return icons;
 }
 
-bool ConditionInvisible::startCondition(Creature* creature)
-{
-	if (!Condition::startCondition(creature)) {
-		return false;
-	}
-
-	if (!creature->isInGhostMode()) {
-		g_game.internalCreatureChangeVisible(creature, false);
-	}
-	return true;
-}
-
 void ConditionInvisible::endCondition(Creature* creature)
 {
 	if (!creature->isInGhostMode() && !creature->isInvisible()) {

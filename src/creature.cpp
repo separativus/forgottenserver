@@ -1330,6 +1330,10 @@ bool Creature::addCondition(Condition* condition, bool force /* = false*/)
 
 	if (condition->startCondition(this)) {
 		conditions.push_back(condition);
+		// Not in ConditionInvisible::startCondition: a tile sent from there would still show the creature.
+		if (condition->getType() == CONDITION_INVISIBLE && !isInGhostMode()) {
+			g_game.internalCreatureChangeVisible(this, false);
+		}
 		onAddCondition(condition->getType());
 		return true;
 	}

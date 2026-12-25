@@ -875,6 +875,27 @@ void Player::sendCombatMessage(const TextMessage& message) const
 	}
 }
 
+// The creature is hidden and stays on its tile, so Tile::postRemoveNotification does not run: the tile is sent again
+// here by the same rule, more than eight things left. The hidden creature is still counted.
+void Player::sendHideCreature(const Creature* creature)
+{
+	if (!client) {
+		return;
+	}
+
+	const Tile* tile = creature->getTile();
+	int32_t stackpos = tile->getClientIndexOfCreature(this, creature);
+	if (stackpos == -1) {
+		return;
+	}
+
+	client->sendRemoveTileCreature(creature, creature->getPosition(), stackpos);
+	// from MAX_STACKPOS on that was the tile already
+	if (stackpos < MAX_STACKPOS && tile->getThingCount() > 9) {
+		client->sendUpdateTile(tile, creature->getPosition());
+	}
+}
+
 void Player::sendPing()
 {
 	int64_t timeNow = OTSYS_TIME();

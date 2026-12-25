@@ -238,7 +238,6 @@ public:
 	    ConditionGeneric(id, type, ticks, buff, subId, aggressive)
 	{}
 
-	bool startCondition(Creature* creature) override;
 	void endCondition(Creature* creature) override;
 
 	ConditionInvisible* clone() const override { return new ConditionInvisible(*this); }

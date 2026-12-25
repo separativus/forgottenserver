@@ -10294,7 +10294,6 @@ int LuaScriptInterface::luaPlayerSetGhostMode(lua_State* L)
 
 	player->switchGhostMode();
 
-	Tile* tile = player->getTile();
 	const Position& position = player->getPosition();
 	const bool isInvisible = player->isInvisible();
 
@@ -10306,10 +10305,9 @@ int LuaScriptInterface::luaPlayerSetGhostMode(lua_State* L)
 		Player* spectatorPlayer = static_cast<Player*>(spectator);
 		if (spectatorPlayer != player && !spectatorPlayer->isAccessPlayer()) {
 			if (enabled) {
-				spectatorPlayer->sendRemoveTileCreature(player, position,
-				                                        tile->getClientIndexOfCreature(spectatorPlayer, player));
+				spectatorPlayer->sendHideCreature(player);
 			} else {
-				spectatorPlayer->sendCreatureAppear(player, position, magicEffect);
+				spectatorPlayer->sendShowCreature(player, magicEffect);
 			}
 		} else {
 			if (isInvisible) {
