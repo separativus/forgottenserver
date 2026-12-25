@@ -668,7 +668,11 @@ void Game::playerMoveCreatureByID(uint32_t playerId, uint32_t movingCreatureId, 
 void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Position& movingCreatureOrigPos,
                               Tile* toTile)
 {
-	if (!tfs::walk::getRules().pushWalksThere && !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
+	// under the classic rules staff drags a monster or an NPC from where he stands
+	const bool remote =
+	    !tfs::walk::getRules().pushWalksThere && player->isAccessPlayer() && !movingCreature->getPlayer();
+	if (!tfs::walk::getRules().pushWalksThere && !remote &&
+	    !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
 		// under the classic rules nobody walks to a creature to drag it
 		player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
 		return;
@@ -692,7 +696,7 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 
 	player->setNextActionTask(nullptr);
 
-	if (!movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
+	if (!remote && !movingCreatureOrigPos.isInRange(player->getPosition(), 1, 1, 0)) {
 		// need to walk to the creature first before moving it
 		std::vector<Direction> listDir;
 		if (player->getPathTo(movingCreatureOrigPos, listDir, 0, 1, true, true)) {
@@ -728,7 +732,7 @@ void Game::playerMoveCreature(Player* player, Creature* movingCreature, const Po
 		return;
 	}
 
-	if (!movingCreaturePos.isInRange(player->getPosition(), 1, 1, 0)) {
+	if (!remote && !movingCreaturePos.isInRange(player->getPosition(), 1, 1, 0)) {
 		player->sendCancelMessage(RETURNVALUE_NOTPOSSIBLE);
 		return;
 	}
@@ -947,6 +951,13 @@ void Game::playerMoveItemByPlayerID(uint32_t playerId, const Position& fromPos, 
 void Game::playerMoveItem(Player* player, const Position& fromPos, uint16_t spriteId, uint8_t fromStackPos,
                           const Position& toPos, uint8_t count, Item* item, Cylinder* toCylinder)
 {
+	if (!tfs::walk::getRules().pushWalksThere && fromPos.x != 0xFFFF &&
+	    !fromPos.isInRange(player->getPosition(), 1, 1, 0)) {
+		// under the classic rules nobody walks to an item on the map to drag it
+		player->sendCancelMessage(RETURNVALUE_TOOFARAWAY);
+		return;
+	}
+
 	if (!player->canDoAction()) {
 		uint32_t delay = player->getNextActionTime();
 		SchedulerTask* task = createSchedulerTask(delay, [=, this, playerID = player->getID()]() {

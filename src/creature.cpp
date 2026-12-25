@@ -40,10 +40,13 @@ namespace {
 // somebody else onto a tile that changes the floor or onto a teleporter
 // (game.cpp:1871-1878); who dragged himself there went through, and a pitfall
 // opened only under who moved himself (game.cpp:3374-3416). Who dragged a
-// creature that was not next to him, or was on another floor, was told "Too far
-// away..." and nothing moved (Game::onPrepareMoveThing, game.cpp:1468-1478, the
-// FIXY branch). Only staff with accessremote could drag a monster or an NPC
-// from afar; here nobody can. Who dragged himself waited for one step time in
+// creature or an item that was not next to him, or was on another floor, was
+// told "Too far away..." and nothing moved (Game::onPrepareMoveThing,
+// game.cpp:1468-1478, the FIXY branch; into a container or a slot
+// game.cpp:1757-1762 and 1898-1903). Only staff with accessremote (4 in
+// config.lua) dragged a monster, an NPC or an item from afar, and nobody a
+// player; here staff is who has a group with access, and drags a monster or an
+// NPC from afar and no item. Who dragged himself waited for one step time in
 // every direction (protocol76.cpp:1491-1492, Protocol::sleepTillMove,
 // protocol.cpp:55-68).
 constexpr Rules classicRules{true, 2, 900, 1000, false, false, false, false, false, false};

@@ -4,10 +4,14 @@
 
 #include "../condition.h"
 #include "../configmanager.h"
+#include "../container.h"
 #include "../creature.h"
 #include "../events.h"
 #include "../game.h"
+#include "../monster.h"
+#include "../monsters.h"
 #include "../movement.h"
+#include "../npc.h"
 #include "../outputmessage.h"
 #include "../player.h"
 #include "../protocolgame.h"
@@ -85,7 +89,7 @@ struct Walker
 		types[GROUND].id = GROUND;
 		types[GROUND].group = ITEM_GROUP_GROUND;
 		types[GROUND].speed = 150;
-		for (const Position& pos : {start, east, twoEast, southEast, upstairs}) {
+		for (const Position& pos : {start, east, twoEast, southEast, upstairs, upstairsEast}) {
 			if (!g_game.map.getTile(pos)) {
 				Tile* tile = new DynamicTile(pos.x, pos.y, pos.z);
 				tile->internalAddThing(new Item(GROUND));
@@ -127,6 +131,7 @@ struct Walker
 	const Position twoEast{102, 100, 7};
 	const Position southEast{101, 101, 7};
 	const Position upstairs{100, 101, 6};
+	const Position upstairsEast{101, 101, 6};
 	Group group{};
 	Player player{nullptr};
 };
@@ -261,6 +266,56 @@ struct TrapAndCarving
 	const Position trap{101, 99, 7};
 	const Position trapBottom{101, 99, 8};
 	const Position carving{99, 101, 7};
+};
+
+/// Something to carry. It lies on the map, or in the bag on a player's back that he has open.
+struct Parcel
+{
+	explicit Parcel(const Position& pos) : Parcel() { g_game.map.getTile(pos)->internalAddThing(item); }
+	explicit Parcel(Player& owner) : Parcel()
+	{
+		Container* bag = Item::CreateItem(BAG)->getContainer();
+		static_cast<Cylinder&>(owner).internalAddThing(CONST_SLOT_BACKPACK, bag);
+		bag->internalAddThing(item);
+		owner.addContainer(0, bag);
+	}
+	~Parcel() { g_game.internalRemoveItem(item); }
+
+	static constexpr uint16_t PARCEL = 107;
+	static constexpr uint16_t BAG = 108;
+	/// where the client finds the first slot of the first container he has open
+	static constexpr Position inTheBag{0xFFFF, 0x40, 0};
+	Item* item;
+
+private:
+	Parcel()
+	{
+		auto& types = Item::items.*access(ItemTypes{});
+		types.resize(BAG + 1);
+		for (uint16_t id : {PARCEL, BAG}) {
+			types[id].id = id;
+			types[id].moveable = true;
+			types[id].pickupable = true;
+		}
+		types[BAG].group = ITEM_GROUP_CONTAINER;
+		item = Item::CreateItem(PARCEL);
+	}
+};
+
+/// A monster or an NPC on the map.
+struct Placed
+{
+	Placed(Creature* creature, const Position& pos) : creature{creature}
+	{
+		creature->incrementReferenceCounter();
+		BOOST_REQUIRE(g_game.map.placeCreature(pos, creature, false, true));
+	}
+	~Placed()
+	{
+		g_game.map.getQTNode(creature->getPosition().x, creature->getPosition().y)->removeCreature(creature);
+		creature->getTile()->removeThing(creature, 0);
+	}
+	Creature* creature;
 };
 
 struct ClassicWalker : Walker
@@ -540,6 +595,142 @@ BOOST_FIXTURE_TEST_CASE(test_modern_drag_from_a_distance_walks_there_first, Mode
 	BOOST_TEST(pusher.waits());
 	BOOST_TEST(!pusher.walksThere());
 	BOOST_TEST(player.getPosition() == start);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_item_drag_from_a_distance_is_refused_at_once, ClassicWalker)
+{
+	// two tiles off, and one tile off on another floor
+	for (const Position& pos : {twoEast, upstairs}) {
+		auto session = std::make_shared<ProtocolGame>(nullptr);
+		Pusher other{pos, session};
+		Online dragger{other.player, 1};
+		Parcel parcel{start};
+		dragger.drag(start, east);
+		BOOST_TEST(!dragger.walksThere());
+		other.player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+		dragger.drag(start, east);
+		BOOST_TEST(!dragger.waits());
+		BOOST_TEST(parcel.item->getPosition() == start);
+
+		const auto& out = session->getCurrentBuffer();
+		BOOST_REQUIRE(out);
+		const std::string told{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+		BOOST_TEST(told.find("You are too far away.") != std::string::npos);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_item_next_to_the_player_is_dragged, ClassicWalker)
+{
+	Online self{player, 1};
+	Parcel parcel{east};
+	self.drag(east, twoEast);
+	BOOST_TEST(parcel.item->getPosition() == twoEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_item_in_his_backpack_is_dragged, ClassicWalker)
+{
+	Online self{player, 1};
+	Parcel parcel{player};
+	self.drag(Parcel::inTheBag, twoEast);
+	BOOST_TEST(parcel.item->getPosition() == twoEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_item_drag_from_a_distance_walks_there_first, ModernWalker)
+{
+	Online self{player, 1};
+	Parcel parcel{twoEast};
+	self.drag(twoEast, east);
+	BOOST_TEST(self.walksThere());
+	BOOST_TEST(parcel.item->getPosition() == twoEast);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_a_monster_and_an_npc_from_a_distance_at_once, ClassicWalker)
+{
+	group.access = true;
+	Online gamemaster{player, 1};
+	player.setNextAction(OTSYS_TIME() + 1000); // he has just used an item or made a step
+	for (Creature* creature : std::initializer_list<Creature*>{new Monster(new MonsterType()), new Npc("Carl")}) {
+		// two tiles off, and one tile off on another floor
+		for (const auto& [from, to] : {std::pair{twoEast, east}, std::pair{upstairs, upstairsEast}}) {
+			Placed placed{creature, from};
+			gamemaster.drag(from, to);
+			BOOST_TEST(creature->getPosition() == to);
+			BOOST_TEST(!gamemaster.walksThere());
+			BOOST_TEST(!gamemaster.waits());
+			BOOST_TEST(player.getPosition() == start);
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_player_from_a_distance, ClassicWalker)
+{
+	auto session = std::make_shared<ProtocolGame>(nullptr);
+	Pusher other{twoEast, session};
+	other.group.access = true;
+	Online gamemaster{other.player, 1};
+	standStill();
+	gamemaster.drag(start, east);
+	BOOST_TEST(player.getPosition() == start);
+	BOOST_TEST(!gamemaster.walksThere());
+	BOOST_TEST(!gamemaster.waits());
+
+	const auto& out = session->getCurrentBuffer();
+	BOOST_REQUIRE(out);
+	const std::string told{reinterpret_cast<const char*>(out->getOutputBuffer()), out->getLength()};
+	BOOST_TEST(told.find("You are too far away.") != std::string::npos);
+}
+
+// A tutor is no staff in this sense: his group has flags of its own and no access.
+BOOST_FIXTURE_TEST_CASE(test_classic_tutor_drags_no_monster_from_a_distance, ClassicWalker)
+{
+	group.flags = PlayerFlag_TalkOrangeHelpChannel | PlayerFlag_CannotBeMuted;
+	Online tutor{player, 1};
+	Placed placed{new Monster(new MonsterType()), twoEast};
+	tutor.drag(twoEast, east);
+	BOOST_TEST(placed.creature->getPosition() == twoEast);
+	BOOST_TEST(!tutor.walksThere());
+	BOOST_TEST(!tutor.waits());
+}
+
+// Staff drags a monster or an NPC from afar; an item he drags no more than anybody.
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_no_item_from_a_distance, ClassicWalker)
+{
+	group.access = true;
+	Online gamemaster{player, 1};
+	// two tiles off, and one tile off on another floor
+	for (const Position& pos : {twoEast, upstairs}) {
+		Parcel parcel{pos};
+		gamemaster.drag(pos, east);
+		BOOST_TEST(parcel.item->getPosition() == pos);
+		BOOST_TEST(!gamemaster.walksThere());
+		BOOST_TEST(!gamemaster.waits());
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(test_classic_gamemaster_drags_nobody_from_a_distance_onto_a_stair_hole_or_teleporter,
+                        ClassicWalker)
+{
+	Passages passages;
+	teleport(twoEast);
+	group.access = true;
+	Online gamemaster{player, 1};
+	Placed placed{new Npc("Carl"), start};
+	for (const auto& [way, end] : passages.ways) {
+		gamemaster.drag(start, way);
+		BOOST_TEST(placed.creature->getPosition() == start);
+	}
+	gamemaster.drag(start, east); // and where it may stand, it goes
+	BOOST_TEST(placed.creature->getPosition() == east);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_modern_gamemaster_walks_to_the_monster_he_drags_too, ModernWalker)
+{
+	group.access = true;
+	Online gamemaster{player, 1};
+	Placed placed{new Monster(new MonsterType()), twoEast};
+	gamemaster.drag(twoEast, east);
+	BOOST_TEST(gamemaster.walksThere());
+	BOOST_TEST(placed.creature->getPosition() == twoEast);
 }
 
 BOOST_FIXTURE_TEST_CASE(test_classic_push_ends_on_no_stair_hole_or_teleporter, ClassicWalker)
