@@ -306,14 +306,23 @@ BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_lies_on_a_permanent_field_of_the_map
 	BOOST_TEST(drawn->getDecaying() == DECAYING_FALSE);
 }
 
-BOOST_FIXTURE_TEST_CASE(test_a_permanent_field_made_in_the_game_still_takes_no_other, World)
+BOOST_FIXTURE_TEST_CASE(test_a_thrown_field_lies_on_a_permanent_field_made_in_the_game, World)
 {
 	load(CORPSE, true);
-	Item* made = Item::CreateItem(ETERNAL_FIRE);
-	BOOST_REQUIRE(g_game.internalAddItem(tile(), made) == RETURNVALUE_NOERROR);
-	throwField();
+	Item* made = throwField(ETERNAL_FIRE);
+	Item* thrown = throwField();
+	BOOST_TEST(tile()->getItemList()->size() == 3);
+	BOOST_TEST(tile()->getTopDownItem() == thrown);
+	BOOST_TEST(tile()->getFieldItem() == thrown);
+	BOOST_TEST(thrown->getDecaying() == DECAYING_TRUE);
+
+	Item* second = throwField(); // replaces the first
+	BOOST_TEST(tile()->getItemList()->size() == 3);
+	BOOST_TEST(tile()->getFieldItem() == second);
+
+	BOOST_REQUIRE(g_game.internalRemoveItem(second) == RETURNVALUE_NOERROR);
 	BOOST_TEST(tile()->getItemList()->size() == 2);
-	BOOST_TEST(tile()->getTopDownItem() == made);
+	BOOST_TEST(tile()->getFieldItem() == made);
 }
 
 // The old server hurt by the item ids of the tile, then by its thrown field (tf.com.pl game.cpp:3536-3593).
@@ -343,6 +352,32 @@ BOOST_FIXTURE_TEST_CASE(test_a_step_onto_two_fields_of_the_map_is_hurt_by_the_up
 	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
 	BOOST_TEST(monster->getHealth() == 1000 - 20 - 30);
 	BOOST_TEST(lostIn(*monster, 10 * 4000) == 10 * 5);
+}
+
+BOOST_FIXTURE_TEST_CASE(test_a_field_thrown_on_a_permanent_one_made_in_the_game_hurts_after_it, World)
+{
+	Monster* monster = spawn();
+	load(CORPSE, true);
+	throwField(ETERNAL_FIRE);
+	throwField();
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(monster->getHealth() == 1000 - 30 - 20);
+	BOOST_TEST(lostIn(*monster, 10 * 4000) == 10 * 10);
+}
+
+// A permanent field is not a thrown one, also if it was made in the game: it does not wait for the one under it.
+BOOST_FIXTURE_TEST_CASE(test_a_permanent_field_made_on_a_field_of_the_map_hurts_first, World)
+{
+	Monster* monster = spawn();
+	load(FIRE, true);
+	throwField(ETERNAL_FIRE);
+	monster->setParent(tile());
+
+	g_moveEvents->onCreatureMove(monster, tile(), MOVE_EVENT_STEP_IN);
+	BOOST_TEST(monster->getHealth() == 1000 - 30 - 20);
+	BOOST_TEST(lostIn(*monster, 10 * 4000) == 10 * 10);
 }
 
 // With no field of the map under it, the thrown field hurts where it lies: before the script of the item under it.

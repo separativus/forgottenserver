@@ -404,11 +404,11 @@ uint32_t MoveEvents::onCreatureMove(Creature* creature, const Tile* tile, MoveEv
 		ret &= moveEvent->fireStepEvent(creature, nullptr, pos);
 	}
 
-	// A thrown field hurts after the fields of the map it lies on, as on the old server (tf.com.pl game.cpp:3536-3593)
+	// A thrown field hurts after the fields it lies on, as on the old server (tf.com.pl game.cpp:3536-3593)
 	Item* thrownField = nullptr;
 	if (eventType == MOVE_EVENT_STEP_IN) {
 		const auto fields = tile->getFieldItems();
-		if (fields.size() > 1 && !fields.front()->isLoadedFromMap()) {
+		if (fields.size() > 1 && !fields.front()->staysUnderThrown()) {
 			thrownField = fields.front();
 		}
 	}
